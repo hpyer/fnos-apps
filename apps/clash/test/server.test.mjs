@@ -53,6 +53,7 @@ function createManager() {
   manager.updateSubscription = record('updateSubscription');
   manager.applySubscription = record('applySubscription');
   manager.previewSubscription = record('previewSubscription');
+  manager.subscriptionDetail = record('subscriptionDetail');
   manager.selectProxy = record('selectProxy');
   manager.delay = record('delay');
   manager.groupDelay = record('groupDelay');
@@ -213,6 +214,8 @@ test('POST 接口要求 JSON、自定义头并正确分发操作', async t => {
   assert.deepEqual(JSON.parse(job.text).job.id, 'metacubex-stable-v1.19.33-x86_64');
   assert.equal((await socketRequest(socket, '/api/mode/set', { ...POST, body: JSON.stringify({ mode: 'global' }) })).status, 200);
   assert.equal((await socketRequest(socket, '/api/subscription/add', { ...POST, body: JSON.stringify({ name: 'n', url: 'https://a.example/x' }) })).status, 200);
+  assert.equal((await socketRequest(socket, '/api/subscription/detail', { ...POST, body: JSON.stringify({ id: 'sub-1' }) })).status, 200);
+  assert.deepEqual(manager.calls.at(-1), ['subscriptionDetail', 'sub-1']);
   assert.equal((await socketRequest(socket, '/api/proxy/delay-all', { ...POST, body: '{}' })).status, 200);
   assert.equal((await socketRequest(socket, '/api/config/backup/delete', { ...POST, body: JSON.stringify({ id: 'x.yaml' }) })).status, 200);
   assert.equal((await socketRequest(socket, '/api/settings/system-proxy', { ...POST, body: JSON.stringify({ enabled: true }) })).status, 200);

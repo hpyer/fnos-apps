@@ -1727,6 +1727,8 @@ export class ClashManager extends EventEmitter {
 
   async previewSubscription(id) { return this.config.previewSubscription(id); }
 
+  async subscriptionDetail(id) { return this.config.subscriptionDetail(id); }
+
 
   async githubFetcher(url, options = {}) {
     const original = String(url);

@@ -178,6 +178,7 @@ export async function serve(manager, { assets, socket, devPort, getCredentialKey
         case 'subscription/update': return json(response, 200, await manager.updateSubscription(input.id));
         case 'subscription/apply': return json(response, 200, await manager.applySubscription(input.id));
         case 'subscription/preview': return json(response, 200, await manager.previewSubscription(input.id));
+        case 'subscription/detail': return json(response, 200, await manager.subscriptionDetail(input.id));
         case 'proxy/select': return json(response, 200, await manager.selectProxy(input.group, input.name));
         case 'proxy/provider/refresh': return json(response, 200, await manager.refreshProvider(input.name));
         case 'proxy/delay': return json(response, 200, await manager.delay(input.name));

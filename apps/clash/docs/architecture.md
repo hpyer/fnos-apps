@@ -53,7 +53,7 @@ mihomo 子进程（当前激活槽位）
 - 默认配置（`config-template.mjs`）包含占位的 `proxy-providers → 默认订阅`、`节点选择`（select）与 `自动选择`（url-test）分组，以及私网/国内直连、`MATCH,节点选择` 规则；provider 的 `url` 默认留空（注释提示「填入你的订阅链接」），空链接通过结构校验、启动时立即本地失败而不会发起真实下载。`GET /api/config/template` 返回同一模板，供已有配置「载入模板」。
 - 应用订阅时，如果内容只有 `proxies` 而没有 `proxy-groups` 或 `rules`（机场的「节点列表」格式，空的 `[]` 也视为缺失），`augmentSubscriptionConfig()` 会补充同样的分组和基础规则，并在返回结果中标记 `augmented`；完整配置不会改写。
 - 运行时配置不直接使用用户文件：`yaml.mjs` 只解析顶层字段，删除 `external-controller*`、`external-ui*`、`secret`、`log-level` 以及托管的端口/allow-lan，再追加私有 Unix Socket、随机 secret、日志级别和设置页中的网络参数。JSON 配置同样支持。嵌套结构不做解释，语法语义仍由 `mihomo -t` 判定。
-- 订阅支持 HTTP/HTTPS（HTTP 为明文，建议 HTTPS），下载前解析域名并拒绝回环、RFC1918、链路本地和 CGNAT 地址（SSRF 防护），重定向逐跳复核；`198.18.0.0/15`（benchmark/fake-ip 保留段）不视为内网服务。内容上限 8 MiB 且必须是可识别的 Clash 配置。自动更新只下载内容，应用动作由用户确认；下载失败按间隔退避重试（记录 attemptedAt）。
+- 订阅支持 HTTP/HTTPS（HTTP 为明文，建议 HTTPS），默认在下载前解析域名并拒绝回环、RFC1918、链路本地和 CGNAT 地址（SSRF 防护），重定向逐跳复核；`198.18.0.0/15`（benchmark/fake-ip 保留段）不视为内网服务。单条订阅支持显式配置 `allowPrivateNetwork`（默认 `false`），开启后下载及重定向阶段跳过私网/回环地址检查（协议、账号密码、跳数和 8 MiB 大小限制仍保留），由用户自行承担风险。内容上限 8 MiB 且必须是可识别的 Clash 配置。自动更新只下载内容，应用动作由用户确认；下载失败按间隔退避重试（记录 attemptedAt）。
 - 配置备份、订阅内容和 Core 元数据均为 `0600`，目录为 `0700`；GeoIP/GeoSite 等外部数据由设置页下载到 `runtime/`；首次启动自动补齐 Core 所需数据。
 - 卸载向导 `wizard/uninstall` 提供保留/删除数据单选，默认保留；`uninstall_callback` 仅在用户明确选择删除时清理 `TRIM_PKGVAR`，并校验路径属于本应用。
 

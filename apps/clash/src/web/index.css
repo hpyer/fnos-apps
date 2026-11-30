@@ -221,7 +221,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .subscription-list { display: flex; flex-direction: column; gap: 10px; }
 .subscription-card { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; background: var(--surface-2); }
 .subscription-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.subscription-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.subscription-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .subscription-title strong { font-size: 13px; overflow-wrap: anywhere; }
 .subscription-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .subscription-actions button { padding: 5px 10px; font-size: 12px; }

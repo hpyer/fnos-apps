@@ -187,6 +187,7 @@ export class ConfigService {
       name: item.name,
       urlMasked: maskUrl(item.url),
       intervalHours: item.intervalHours,
+      allowPrivateNetwork: item.allowPrivateNetwork === true,
       createdAt: item.createdAt,
       updatedAt: item.updatedAt || '',
       lastError: item.lastError || '',
@@ -210,13 +211,19 @@ export class ConfigService {
     return item;
   }
 
+  subscriptionDetail(id) {
+    const item = this.findSubscription(id);
+    return { ...this.subscriptionView(item), url: item.url };
+  }
+
   async addSubscription(input = {}) {
     const name = normalizeSubscriptionName(input.name);
     const url = validateSubscriptionUrl(input.url);
     const intervalHours = normalizeInterval(input.intervalHours);
+    const allowPrivateNetwork = input.allowPrivateNetwork === true;
     if (this.subscriptions.some(item => item.name === name)) fail('已存在同名订阅');
     const item = { id: `sub-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, name, url, intervalHours,
-      createdAt: new Date().toISOString(), updatedAt: '', lastError: '', size: 0, etag: '', lastModified: '', appliedAt: '', attemptedAt: '' };
+      allowPrivateNetwork, createdAt: new Date().toISOString(), updatedAt: '', lastError: '', size: 0, etag: '', lastModified: '', appliedAt: '', attemptedAt: '' };
     this.subscriptions.push(item);
     await this.persistSubscriptions();
     // Fetch the content immediately so wrong URLs or tokens surface at once.
@@ -229,6 +236,7 @@ export class ConfigService {
     if (input.name !== undefined) item.name = normalizeSubscriptionName(input.name);
     if (input.url !== undefined) item.url = validateSubscriptionUrl(input.url);
     if (input.intervalHours !== undefined) item.intervalHours = normalizeInterval(input.intervalHours);
+    if (input.allowPrivateNetwork !== undefined) item.allowPrivateNetwork = input.allowPrivateNetwork === true;
     if (this.subscriptions.some(entry => entry.id !== id && entry.name === item.name)) fail('已存在同名订阅');
     await this.persistSubscriptions();
     return this.subscriptionView(item);
@@ -254,21 +262,21 @@ export class ConfigService {
   async assertPublicHost(hostname) {
     const host = hostname.replace(/^\[|\]$/g, '');
     if (isIP(host)) {
-      if (isPrivateAddress(host)) fail('订阅地址指向内网或回环地址，已拒绝');
+      if (isPrivateAddress(host)) fail('订阅地址指向内网或回环地址，已拒绝；如为自建服务，请在订阅编辑中开启「允许本机/内网地址」');
       return;
     }
     let addresses;
     try { addresses = await this.resolver(host, { all: true }); } catch { fail('订阅地址域名解析失败'); }
-    if (!addresses.length || addresses.some(item => isPrivateAddress(item.address))) fail('订阅地址解析到内网或回环地址，已拒绝');
+    if (!addresses.length || addresses.some(item => isPrivateAddress(item.address))) fail('订阅地址解析到内网或回环地址，已拒绝；如为自建服务，请在订阅编辑中开启「允许本机/内网地址」');
   }
 
-  async subscriptionRequest(url, { signal, headers = {} } = {}) {
+  async subscriptionRequest(url, { signal, headers = {}, allowPrivateNetwork = false } = {}) {
     let current = url;
     for (let hop = 0; hop < 5; hop += 1) {
       const parsed = new URL(current);
       if (!['http:', 'https:'].includes(parsed.protocol)) fail('订阅重定向只支持 HTTP/HTTPS');
       if (parsed.username || parsed.password) fail('订阅重定向不能包含用户名或密码');
-      await this.assertPublicHost(parsed.hostname);
+      if (!allowPrivateNetwork) await this.assertPublicHost(parsed.hostname);
       const response = await this.fetcher(current, {
         redirect: 'manual',
         cache: 'no-store',
@@ -296,7 +304,7 @@ export class ConfigService {
     try {
       downloaded = await downloadText({
         url: item.url,
-        request: (url, options) => this.subscriptionRequest(url, options),
+        request: (url, options) => this.subscriptionRequest(url, { ...options, allowPrivateNetwork: item.allowPrivateNetwork === true }),
         maxBytes: 8 * 1024 * 1024, signal, timeoutMs: 30000, label: '订阅内容',
       });
     } catch (error) {

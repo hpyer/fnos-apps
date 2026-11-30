@@ -936,6 +936,7 @@ function renderSubscriptions() {
     const title = node('div', '', 'subscription-title');
     title.append(node('strong', item.name));
     if (item.applied) title.append(node('span', '当前配置', 'badge good'));
+    if (item.allowPrivateNetwork) title.append(node('span', '允许内网', 'badge warn'));
     const actions = node('div', '', 'subscription-actions');
     actions.append(
       button('更新', { onClick: () => runSubscriptionAction('subscription/update', item.id, '订阅已更新') }),
@@ -943,7 +944,12 @@ function renderSubscriptions() {
         if (!(await askConfirm('应用订阅配置', `将使用订阅「${item.name}」替换当前配置，并重启内核。`))) return;
         await runSubscriptionAction('subscription/apply', item.id, '订阅配置已应用', true);
       } }),
-      button('编辑', { onClick: () => openSubscriptionDialog(item) }),
+      button('编辑', { onClick: async event => {
+        const buttonEl = event.currentTarget;
+        buttonEl.disabled = true;
+        try { await openSubscriptionDialog(item); }
+        finally { buttonEl.disabled = false; }
+      } }),
       button('删除', { className: 'danger', onClick: async () => {
         if (!(await askConfirm('删除订阅', `将删除订阅「${item.name}」及其本地缓存内容。`))) return;
         const result = await act(() => post('subscription/delete', { id: item.id }), '订阅已删除');
@@ -978,13 +984,19 @@ async function runSubscriptionAction(action, id, message, reloadConfig = false) 
   }
 }
 
-function openSubscriptionDialog(item = null) {
-  state.editingSubscription = item?.id || '';
-  $('subscription-title').textContent = item ? '编辑订阅' : '新增订阅';
-  $('sub-name').value = item?.name || '';
-  $('sub-url').value = '';
-  $('sub-url').placeholder = item ? '留空保持原订阅地址' : 'https://example.com/subscribe?token=…';
-  $('sub-interval').value = String(item?.intervalHours ?? 24);
+async function openSubscriptionDialog(item = null) {
+  let detail = null;
+  if (item) {
+    detail = await act(() => post('subscription/detail', { id: item.id }), '');
+    if (!detail) return;
+  }
+  state.editingSubscription = detail?.id || '';
+  $('subscription-title').textContent = detail ? '编辑订阅' : '新增订阅';
+  $('sub-name').value = detail?.name || '';
+  $('sub-url').value = detail?.url || '';
+  $('sub-url').placeholder = 'https://example.com/subscribe?token=…';
+  $('sub-interval').value = String(detail?.intervalHours ?? 24);
+  $('sub-allow-private').checked = detail?.allowPrivateNetwork === true;
   $('subscription-dialog').showModal();
   $('sub-name').focus();
 }
@@ -995,10 +1007,10 @@ function wireSubscriptions() {
     const name = $('sub-name').value.trim();
     const url = $('sub-url').value.trim();
     const intervalHours = Number($('sub-interval').value || 0);
+    const allowPrivateNetwork = $('sub-allow-private').checked;
     if (!name) return notify('请填写订阅名称', 'warning');
-    if (!state.editingSubscription && !url) return notify('请填写订阅地址', 'warning');
-    const body = { name, intervalHours };
-    if (url) body.url = url;
+    if (!url) return notify('请填写订阅地址', 'warning');
+    const body = { name, url, intervalHours, allowPrivateNetwork };
     const result = await act(() => state.editingSubscription
       ? post('subscription/settings', { id: state.editingSubscription, ...body })
       : post('subscription/add', body), state.editingSubscription ? '订阅已更新' : '订阅已添加');

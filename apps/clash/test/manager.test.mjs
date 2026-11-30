@@ -169,6 +169,8 @@ test('订阅下载与应用会替换配置并重启 Core', async t => {
   });
   const added = await manager.addSubscription({ name: '测试订阅', url: 'https://sub.example.com/api?token=hidden', intervalHours: 0 });
   assert.match(added.urlMasked, /\?\*\*\*/);
+  assert.doesNotMatch(JSON.stringify(await manager.status()), /token=hidden/);
+  assert.equal((await manager.subscriptionDetail(added.id)).url, 'https://sub.example.com/api?token=hidden');
   await manager.updateSubscription(added.id);
   const applied = await manager.applySubscription(added.id);
   assert.deepEqual(applied.augmented, []);

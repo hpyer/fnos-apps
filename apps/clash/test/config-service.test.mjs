@@ -72,6 +72,8 @@ test('订阅添加、掩码、下载、应用与删除', async t => {
   assert.equal(added.name, '家庭订阅');
   assert.match(added.urlMasked, /sub\.example\.com\/api\?\*\*\*/);
   assert.doesNotMatch(JSON.stringify(service.listSubscriptions()), /secret-token/);
+  assert.equal(service.subscriptionDetail(added.id).url, 'https://sub.example.com/api?token=secret-token');
+  assert.throws(() => service.subscriptionDetail('sub-missing'), error => error.status === 404);
   assert.equal((await readdir(path.join(service.root, 'backups'))).length, 0);
 
   assert.equal(download.calls.length, 1, '添加订阅会立即下载一次内容');
@@ -129,4 +131,60 @@ test('内网域名解析结果被拒绝', async t => {
   await assert.rejects(() => service.updateSubscription(added.id), /内网|回环/);
   const loopback = await service.addSubscription({ name: 'loopback', url: 'https://127.0.0.1/sub' });
   await assert.rejects(() => service.updateSubscription(loopback.id), /内网|回环/);
+});
+
+test('单条订阅开启允许内网后支持本机、局域网解析与重定向，并持久化设置', async t => {
+  const calls = [];
+  const redirectFetcher = async url => {
+    const target = String(url);
+    calls.push(target);
+    if (target.endsWith('/redirect')) {
+      return new Response(null, { status: 302, headers: { location: 'http://192.168.1.20:8080/final' } });
+    }
+    if (target.endsWith('/bad-proto')) {
+      return new Response(null, { status: 302, headers: { location: 'file:///etc/passwd' } });
+    }
+    if (target.endsWith('/bad-auth')) {
+      return new Response(null, { status: 302, headers: { location: 'http://user:pass@127.0.0.1/sub' } });
+    }
+    return new Response(SUBSCRIPTION, { status: 200, headers: { 'content-type': 'text/yaml' } });
+  };
+  const { root, service } = await fixture(t, {
+    fetcher: redirectFetcher,
+    resolver: async () => [{ address: '192.168.1.20' }],
+  });
+
+  const loopback = await service.addSubscription({ name: 'local', url: 'http://127.0.0.1:8080/sub', allowPrivateNetwork: true });
+  assert.equal(loopback.allowPrivateNetwork, true);
+  assert.ok(loopback.updatedAt);
+
+  const dnsLan = await service.addSubscription({ name: 'dns-lan', url: 'https://sub.home.example/redirect', allowPrivateNetwork: true });
+  assert.equal(dnsLan.allowPrivateNetwork, true);
+  assert.ok(dnsLan.updatedAt);
+  assert.equal(calls.at(-1), 'http://192.168.1.20:8080/final');
+
+  const badProto = await service.addSubscription({ name: 'bad-proto', url: 'http://127.0.0.1:8080/bad-proto', allowPrivateNetwork: true });
+  await assert.rejects(() => service.updateSubscription(badProto.id), /HTTP\/HTTPS/);
+  const badAuth = await service.addSubscription({ name: 'bad-auth', url: 'http://127.0.0.1:8080/bad-auth', allowPrivateNetwork: true });
+  await assert.rejects(() => service.updateSubscription(badAuth.id), /用户名或密码/);
+
+  const toggled = await service.addSubscription({ name: 'toggled', url: 'https://sub.home.example/clash' });
+  assert.equal(toggled.allowPrivateNetwork, false);
+  await assert.rejects(() => service.updateSubscription(toggled.id), /内网|回环/);
+
+  const enabled = await service.updateSubscriptionSettings(toggled.id, { allowPrivateNetwork: true });
+  assert.equal(enabled.allowPrivateNetwork, true);
+  const updated = await service.updateSubscription(toggled.id);
+  assert.ok(updated.updatedAt);
+
+  const reloaded = new ConfigService({
+    root, socketPath: path.join(root, 'runtime/controller.sock'), secret: 's'.repeat(48),
+    fetcher: redirectFetcher, resolver: async () => [{ address: '192.168.1.20' }],
+  });
+  await reloaded.init();
+  assert.equal(reloaded.listSubscriptions().find(item => item.id === toggled.id)?.allowPrivateNetwork, true);
+
+  const disabled = await reloaded.updateSubscriptionSettings(toggled.id, { allowPrivateNetwork: false });
+  assert.equal(disabled.allowPrivateNetwork, false);
+  await assert.rejects(() => reloaded.updateSubscription(toggled.id), /内网|回环/);
 });
