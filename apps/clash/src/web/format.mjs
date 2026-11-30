@@ -24,7 +24,7 @@ export function formatDuration(milliseconds) {
 export function formatTime(value) {
   if (!value) return '—';
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '—';
+  if (Number.isNaN(date.getTime()) || date.getUTCFullYear() <= 1) return '—';
   return `${date.getMonth() + 1}/${date.getDate()} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 

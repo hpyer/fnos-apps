@@ -444,8 +444,11 @@ function providerCard(provider, search) {
   const main = node('div', '', 'provider-main');
   const icon = node('span', '', 'provider-icon');
   icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-7-7 18-2.5-7.5z"/></svg>';
-  const label = node('div');
-  label.append(node('div', provider.name, 'provider-name'), node('div', `${provider.type || '提供商'} · ${provider.count} 个节点`, 'provider-sub'));
+  const label = node('div', '', 'provider-info');
+  const typeLabel = provider.type ? String(provider.type).toUpperCase() : '提供商';
+  const updated = formatTime(provider.updatedAt);
+  const metaText = updated === '—' ? `${typeLabel} · 尚未更新` : `${typeLabel} · 更新于 ${updated}`;
+  label.append(node('div', provider.name, 'provider-name'), node('div', metaText, 'provider-sub'));
   main.append(icon, label);
   const side = node('div', '', 'provider-side');
   const info = provider.subscriptionInfo || {};
@@ -469,12 +472,14 @@ function providerCard(provider, search) {
   side.append(stats);
   const actions = node('div', '', 'provider-actions');
   if (provider.canRefresh) {
-    const refresh = button('刷新', { className: 'provider-refresh', title: '刷新该提供商的订阅内容' });
+    const refresh = button('更新', { className: 'provider-refresh', title: '立即更新该提供商的订阅内容' });
     refresh.addEventListener('click', async event => {
       event.stopPropagation();
       refresh.disabled = true;
-      const result = await act(() => post('proxy/provider/refresh', { name: provider.name }), `已刷新 ${provider.name}`);
+      refresh.textContent = '更新中…';
+      const result = await act(() => post('proxy/provider/refresh', { name: provider.name }), `已更新 ${provider.name}`);
       refresh.disabled = false;
+      refresh.textContent = '更新';
       if (result) setTimeout(() => refreshProxies(), 500);
     });
     actions.append(refresh);
@@ -516,16 +521,16 @@ function groupRow(group, search) {
   const grid = node('div', '', 'node-grid');
   for (const name of optionNames) {
     const detail = state.proxies?.proxies?.[name] || {};
-    const card = node('button', '', 'node-card');
-    card.type = 'button';
+    const selectable = group.type === 'Selector';
+    const card = node(selectable ? 'button' : 'div', '', selectable ? 'node-card is-selectable' : 'node-card');
+    if (selectable) card.type = 'button';
     if (name === group.now) card.classList.add('is-active');
-    card.disabled = group.type !== 'Selector';
     const top = node('div', '', 'node-top');
     top.append(node('span', name, 'node-name'), node('span', delayText(detail.delay), `node-delay ${delayLevel(detail.delay)}`));
     const meta = node('div', '', 'node-meta');
     meta.append(node('span', detail.type || '节点'), node('span', detail.udp ? 'UDP' : 'TCP'));
     card.append(top, meta);
-    if (group.type === 'Selector') {
+    if (selectable) {
       card.addEventListener('click', async () => {
         const result = await act(() => post('proxy/select', { group: group.name, name }), `已将 ${group.name} 切换到 ${name}`);
         if (result) refreshProxies();

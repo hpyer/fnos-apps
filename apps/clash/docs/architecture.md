@@ -44,7 +44,7 @@ mihomo 子进程（当前激活槽位）
 - 用户安装的版本位于 `var/cores/installed/<渠道-版本-架构>/`，`metadata.json` 记录来源、渠道、版本、架构、压缩包与二进制 SHA256、大小、发布时间和许可证。`cores/active.json` 是唯一生效指针，同时记录上一版本供回滚。
 - 版本安装是异步任务：下载到 `runtime/staging`。API 条目校验上游 SHA256/大小；GitHub 限流时从 releases Atom/`expanded_assets` 页面取资产，下载后计算 SHA256 并记录为 `verified=false`，再校验 gzip/ELF 并运行 `-v` 识别版本，通过后原子移动到正式目录。同一时刻只允许一个 Core 操作。
 - 启用版本：停止旧 Core → `mihomo -t` 校验目标 Core 与当前配置 → 更新指针 → 启动并健康检查；失败恢复旧指针，并在原先运行的情况下重启旧 Core。删除禁止作用于当前版本；内置 Core 由 FPK 管理，不能删除。
-- 代理页的「代理提供商」以配置中的 `proxy-providers` 为数据源，节点与 `subscriptionInfo` 通过 Controller `/providers/proxies` 合并；单提供商刷新使用 `PUT /providers/proxies/<name>`。
+- 代理页的「代理提供商」以配置中的 `proxy-providers` 为数据源，节点、`subscriptionInfo` 与 `updatedAt` 通过 Controller `/providers/proxies` 合并；单提供商更新使用 `PUT /providers/proxies/<name>`。
 - `GLOBAL` 是 mihomo 内置 Selector 组，始终存在于 `/proxies` 响应；它只在全局模式下承载流量。界面在规则/直连模式下隐藏该组，切到全局模式时自动选中并显示当前出口，`DIRECT` 出口会明确提示不会经过代理节点。模式切换通过 Controller `PATCH /configs` 即时生效，并回读 `/configs` 校验运行态。
 
 ## 配置与订阅

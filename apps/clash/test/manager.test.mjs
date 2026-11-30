@@ -512,7 +512,14 @@ test('代理提供商来自配置 proxy-providers', async t => {
   await manager.config.save(`${configSource(23472)}proxy-providers:\n  airport:\n    type: http\n    url: https://example.com/sub\n    interval: 3600\n`);
   await manager.startCore();
   const data = await manager.proxies();
-  assert.deepEqual(data.providers.map(item => ({ name: item.name, type: item.type, count: item.count })), [{ name: 'airport', type: 'http', count: 1 }]);
+  assert.deepEqual(data.providers.map(item => ({ name: item.name, type: item.type, count: item.count, updatedAt: item.updatedAt })), [
+    { name: 'airport', type: 'http', count: 1, updatedAt: '2026-01-01T00:00:00Z' },
+  ]);
+  // Provider subscription links contain tokens; never expose them (masked or not) to the page.
+  assert.equal('url' in data.providers[0], false);
+  assert.equal('urlMasked' in data.providers[0], false);
+  assert.equal('path' in data.providers[0], false);
+  assert.doesNotMatch(JSON.stringify(data.providers), /example\.com/);
   assert.equal(data.providers[0].proxies[0], 'Provider Node');
   assert.equal(data.proxies['Provider Node'].delay, 88);
   await manager.refreshProvider('airport');

@@ -21,7 +21,7 @@
 - 纯节点订阅：只有 `proxies`（或分组/规则为空）时自动补齐 `proxy-groups` 和 `rules`，完整配置不改写；直接写在 `proxies` 中的节点通过 `/api/proxies` 的 `local` 字段返回。
 - 全仓 `pnpm test`、显式 `pnpm run build clash`、`pnpm run pack clash --all` 可重复执行。
 - 网络诊断接口返回 allow-lan、bind-address、端口与局域网可达性；GLOBAL 组在规则模式下隐藏、全局模式下显示并提示实际出口；配置编辑器提示被接管的 Controller/secret/log-level/external-ui 和端口字段。
-- 设置页的端口、allow-lan 写入运行时配置并重启生效；代理页只展示配置 `proxy-providers`，支持用量/到期/节点数和单提供商刷新。
+- 设置页的端口、allow-lan 写入运行时配置并重启生效；代理页只展示配置 `proxy-providers`，支持用量/到期/订阅更新时间和单提供商更新。
 - GitHub API 限流时版本检查可使用 Atom/资产页面备用来源；备用条目安装时下载后计算 SHA256。
 - 服务模式：界面加密密码提权（su 切换登录管理员后执行 sudo）或管理员手工执行一次 `setup-privileges` 把 helper 安装到 `/usr/local/lib/clash-for-fnos` 并写入 sudoers；`core-caps` 为当前 Core 设置 capabilities；系统代理/TUN 成功路径需在目标 NAS 实机验证；权限不足时返回明确错误并回读实际状态。
 - 卸载向导默认保留数据；选择删除时只清理本应用 `TRIM_PKGVAR`，并验证保留/删除两条路径。
