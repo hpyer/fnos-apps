@@ -1,17 +1,38 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  configKindLabel, connectionTarget, delayLevel, delayText, formatBytes, formatClock,
-  formatDuration, formatTime, modeLabel, levelLabel, truncate,
+  changeText, configKindLabel, connectionTarget, delayLevel, delayText, formatBytes, formatClock,
+  formatDuration, formatTime, heatLevel, modeLabel, levelLabel, truncate,
 } from '../src/web/format.mjs';
 
 test('字节与速率格式化', () => {
   assert.equal(formatBytes(0), '0 B');
   assert.equal(formatBytes(1023), '1023 B');
-  assert.equal(formatBytes(1024), '1.00 KiB');
-  assert.equal(formatBytes(1536), '1.50 KiB');
-  assert.equal(formatBytes(1024 * 1024, { rate: true }), '1.00 MiB/s');
-  assert.equal(formatBytes(1024 * 1024 * 1024 * 2.5), '2.50 GiB');
+  assert.equal(formatBytes(1024), '1.00 KB');
+  assert.equal(formatBytes(1536), '1.50 KB');
+  assert.equal(formatBytes(1024 * 1024, { rate: true }), '1.00 MB/s');
+  assert.equal(formatBytes(1024 * 1024 * 1024 * 2.5), '2.50 GB');
+  assert.equal(formatBytes(1024 ** 4), '1.00 TB');
+  assert.equal(formatBytes(1024 ** 5), '1.00 PB');
+  assert.equal(formatBytes(1024 ** 6), '1.00 EB');
+  assert.equal(formatBytes(1024 ** 7), '1024 EB');
+});
+
+test('流量对比与热力等级', () => {
+  assert.equal(changeText(120, 100, '对比昨日'), '↑ 20% 对比昨日');
+  assert.equal(changeText(80, 100, '对比上月同期'), '↓ 20% 对比上月同期');
+  assert.equal(changeText(100, 100, '对比昨日'), '持平 对比昨日');
+  assert.equal(changeText(10, 0, '对比昨日'), '新增流量');
+  assert.equal(changeText(0, 100, '对比昨日'), '↓ 100% 对比昨日');
+  assert.equal(changeText(0, 0, '对比昨日'), '');
+  assert.equal(heatLevel(0, 100), 0);
+  assert.equal(heatLevel(5, 0), 0);
+  assert.equal(heatLevel(1, 100), 1);
+  assert.equal(heatLevel(25, 100), 1);
+  assert.equal(heatLevel(26, 100), 2);
+  assert.equal(heatLevel(51, 100), 3);
+  assert.equal(heatLevel(100, 100), 4);
+  assert.equal(heatLevel(200, 100), 4);
 });
 
 test('时长格式化覆盖秒、分、时、天', () => {

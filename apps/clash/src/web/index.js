@@ -2,8 +2,8 @@ import { toast } from '@fnos/toast';
 import { watchAppUpdates } from '@fnos/version-check/client';
 import { encryptCredential } from '@fnos/privilege/client';
 import {
-  configKindLabel, connectionTarget, delayLevel, delayText, formatBytes, formatClock,
-  formatDuration, formatTime, levelLabel, modeLabel, truncate,
+  changeText, configKindLabel, connectionTarget, delayLevel, delayText, formatBytes, formatClock,
+  formatDuration, formatTime, heatLevel, levelLabel, modeLabel, truncate,
 } from './format.mjs';
 
 const BASE = '/app/clash-for-fnos';
@@ -35,6 +35,10 @@ const state = {
   logTimer: 0,
   currentConnection: null,
   lastError: '',
+  stats: null,
+  distributionRange: 'today',
+  coreRunning: false,
+  statsDialogCategory: '',
 };
 
 function notify(content, type = 'info', duration) {
@@ -153,6 +157,7 @@ function showView(view) {
   if (view === 'config') ensureConfig();
   if (view === 'logs') scheduleLogRender();
   if (view === 'settings') { renderSettingsForm(true); renderCoreVersions(); renderJob(); refreshData().catch(() => {}); }
+  if (view === 'overview') refreshStats();
 }
 
 /* ---------------------------------------------------------------- status */
@@ -229,8 +234,8 @@ function renderMetrics(status) {
   const core = status.core;
   const traffic = core.traffic || {};
   updateTraffic(traffic);
-  $('total-down').textContent = formatBytes(core.totals?.down);
-  $('total-up').textContent = formatBytes(core.totals?.up);
+  $('total-down').textContent = `累计 ${formatBytes(core.cumulative?.down)}`;
+  $('total-up').textContent = `累计 ${formatBytes(core.cumulative?.up)}`;
   $('memory').textContent = core.running && core.memory ? formatBytes(core.memory) : '—';
   $('connections-count').textContent = core.running ? String(core.connections || 0) : '0';
   $('uptime').textContent = core.running ? formatDuration(core.uptimeMs) : '—';
@@ -238,6 +243,167 @@ function renderMetrics(status) {
   $('ports').textContent = portText(core.ports);
   $('allow-lan').textContent = core.allowLan ? '允许局域网访问' : '仅本机访问';
   $('quick-delay').disabled = !core.running;
+}
+
+/* ------------------------------------------------------------------ stats */
+
+function statRow(index, item, max) {
+  const row = node('div', '', 'stat-row');
+  const line = node('div', '', 'stat-line');
+  line.append(
+    node('span', String(index + 1), 'stat-rank'),
+    node('span', item.name, 'stat-name'),
+    node('span', formatBytes(item.total), 'stat-value'),
+  );
+  const bar = node('div', '', 'stat-bar');
+  const fill = node('i');
+  const rank = item.total > 0 && max > 0 ? Math.max(2, Math.round(item.total / max * 100)) : 0;
+  fill.style.width = `${Math.min(100, rank)}%`;
+  bar.append(fill);
+  row.append(line, bar);
+  row.title = `${item.name}：下载 ${formatBytes(item.down)} · 上传 ${formatBytes(item.up)}`;
+  return row;
+}
+
+function renderStatRows(items, max) {
+  return items.map((item, index) => statRow(index, item, max));
+}
+
+function renderStatList(containerId, items) {
+  const container = $(containerId);
+  const visible = (items || []).slice(0, 5);
+  if (!visible.length) {
+    container.replaceChildren(node('p', '暂无统计数据', 'empty'));
+    return;
+  }
+  const max = visible.reduce((value, item) => Math.max(value, Number(item.total) || 0), 0);
+  container.replaceChildren(...renderStatRows(visible, max));
+}
+
+const STATS_LABELS = { providers: '供应商', groups: '策略组', nodes: '热门节点' };
+
+function renderStatsDialog() {
+  const category = state.statsDialogCategory;
+  const label = STATS_LABELS[category];
+  if (!label) return;
+  const items = state.stats?.lists?.[category] || [];
+  $('stats-dialog-title').textContent = `${label} · 累计流量`;
+  const list = $('stats-dialog-list');
+  if (!items.length) {
+    list.replaceChildren(node('p', '暂无统计数据', 'empty'));
+    return;
+  }
+  const max = items.reduce((value, item) => Math.max(value, Number(item.total) || 0), 0);
+  list.replaceChildren(...renderStatRows(items, max));
+}
+
+function openStatsDialog(category) {
+  if (!Object.hasOwn(STATS_LABELS, category)) return;
+  state.statsDialogCategory = category;
+  renderStatsDialog();
+  $('stats-dialog').showModal();
+}
+
+function renderDistribution() {
+  const range = state.distributionRange === 'month' ? 'month' : 'today';
+  for (const [id, value] of [['dist-today', 'today'], ['dist-month', 'month']]) {
+    const button = $(id);
+    const active = value === range;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+  const data = state.stats?.distribution?.[range];
+  const compare = $('dist-compare');
+  if (!data) {
+    $('dist-total').textContent = '—';
+    $('dist-proxy').textContent = '—';
+    $('dist-direct').textContent = '—';
+    $('dist-bar-proxy').style.width = '0';
+    $('dist-bar-direct').style.width = '0';
+    compare.hidden = true;
+    return;
+  }
+  const proxy = (Number(data.proxy?.up) || 0) + (Number(data.proxy?.down) || 0);
+  const direct = (Number(data.direct?.up) || 0) + (Number(data.direct?.down) || 0);
+  const total = proxy + direct;
+  $('dist-total').textContent = formatBytes(total);
+  $('dist-proxy').textContent = formatBytes(proxy);
+  $('dist-direct').textContent = formatBytes(direct);
+  $('dist-proxy').parentElement.title = `下载 ${formatBytes(data.proxy?.down)} · 上传 ${formatBytes(data.proxy?.up)}`;
+  $('dist-direct').parentElement.title = `下载 ${formatBytes(data.direct?.down)} · 上传 ${formatBytes(data.direct?.up)}`;
+  $('dist-bar-proxy').style.width = total > 0 ? `${proxy / total * 100}%` : '0';
+  $('dist-bar-direct').style.width = total > 0 ? `${direct / total * 100}%` : '0';
+  const previous = (Number(data.previous?.up) || 0) + (Number(data.previous?.down) || 0);
+  const text = changeText(total, previous, range === 'today' ? '对比昨日' : '对比上月同期');
+  compare.textContent = text;
+  compare.hidden = !text;
+}
+
+function renderHeatmap() {
+  const heatmap = state.stats?.heatmap;
+  const grid = $('heatmap-grid');
+  const months = $('heatmap-months');
+  if (!heatmap?.cells?.length) {
+    grid.replaceChildren();
+    months.replaceChildren();
+    grid.style.removeProperty('--weeks');
+    months.style.removeProperty('--weeks');
+    $('heatmap-total').textContent = '—';
+    $('heatmap-total').title = '近 12 个月上传 + 下载合计';
+    $('heatmap-summary').textContent = '暂无统计数据';
+    return;
+  }
+  const max = heatmap.cells.reduce((value, cell) => (cell ? Math.max(value, Number(cell.total) || 0) : value), 0);
+  grid.style.setProperty('--weeks', String(heatmap.weeks));
+  months.style.setProperty('--weeks', String(heatmap.weeks));
+  grid.replaceChildren(...heatmap.cells.map(cell => {
+    const element = node('span');
+    if (!cell) {
+      element.className = 'is-empty';
+      return element;
+    }
+    element.className = `level-${heatLevel(cell.total, max)}`;
+    element.title = `${cell.date} · 下载 ${formatBytes(cell.down)} · 上传 ${formatBytes(cell.up)}`;
+    return element;
+  }));
+  months.replaceChildren(...(heatmap.months || []).map(item => {
+    const element = node('span', item.label);
+    element.style.gridColumn = `${item.week + 1} / span 4`;
+    return element;
+  }));
+  $('heatmap-total').textContent = formatBytes(heatmap.total);
+  $('heatmap-total').title = '近 12 个月上传 + 下载合计';
+  $('heatmap-summary').textContent = heatmap.total > 0
+    ? `${heatmap.activeDays} 天有流量 · 近 12 个月`
+    : '近 12 个月暂无流量';
+  grid.setAttribute('aria-label', `近 12 个月每日流量热力图，${heatmap.activeDays} 天有流量，合计 ${formatBytes(heatmap.total)}`);
+}
+
+function renderStats() {
+  renderDistribution();
+  renderHeatmap();
+  const lists = state.stats?.lists || {};
+  renderStatList('stats-providers', lists.providers);
+  renderStatList('stats-groups', lists.groups);
+  renderStatList('stats-nodes', lists.nodes);
+  if (state.statsDialogCategory && $('stats-dialog').open) renderStatsDialog();
+}
+
+async function refreshStats() {
+  if (document.hidden) return;
+  try {
+    state.stats = await get('stats');
+    renderStats();
+  } catch { /* keep the previous statistics when the request fails */ }
+}
+
+function wireStats() {
+  $('dist-today').addEventListener('click', () => { state.distributionRange = 'today'; renderDistribution(); });
+  $('dist-month').addEventListener('click', () => { state.distributionRange = 'month'; renderDistribution(); });
+  for (const button of document.querySelectorAll('[data-stats-more]')) {
+    button.addEventListener('click', () => openStatsDialog(button.dataset.statsMore));
+  }
+  $('stats-dialog').addEventListener('close', () => { state.statsDialogCategory = ''; });
 }
 
 function renderQuickGroup() {
@@ -283,6 +449,8 @@ async function refreshStatus() {
   if (document.hidden) return;
   try {
     const status = await get('status');
+    const runningBefore = state.coreRunning;
+    state.coreRunning = status.core.running === true;
     if (!status.core.running) {
       state.proxies = null;
       state.initializedProxies = false;
@@ -302,6 +470,7 @@ async function refreshStatus() {
     if (state.view === 'settings') renderCoreVersions();
     renderJob();
     handleJobTransition(status.job);
+    if (runningBefore !== state.coreRunning && state.view === 'overview') refreshStats();
   } catch (error) {
     $('side-dot').className = 'dot error';
     $('side-state').textContent = '连接失败';
@@ -1613,6 +1782,7 @@ async function main() {
   wireProxies();
   wireConnections();
   wireConfig();
+  wireStats();
   $('prepare-toggle').addEventListener('click', togglePreparation);
   wireSubscriptions();
   wireLogs();
@@ -1624,11 +1794,17 @@ async function main() {
   connectStreams();
   watchAppUpdates({ endpoint: `${BASE}/api/update` });
   await refreshStatus();
+  refreshStats();
   if (state.status?.core.running) refreshProxies();
   setInterval(refreshStatus, 3000);
   setInterval(() => { if (state.view === 'proxies' || state.view === 'overview') refreshProxies(); }, 6000);
   setInterval(() => { if (state.view === 'connections') refreshConnections(); }, 3000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshStatus(); });
+  setInterval(() => { if (state.view === 'overview' && !document.hidden) refreshStats(); }, 10000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    refreshStatus();
+    if (state.view === 'overview') refreshStats();
+  });
 }
 
 main();

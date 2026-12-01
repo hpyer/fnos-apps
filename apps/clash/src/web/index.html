@@ -84,12 +84,76 @@
     <main class="content">
       <section id="view-overview" class="view">
         <div class="metrics">
-          <article class="card metric"><span class="metric-label">实时流量</span><div class="metric-value"><strong id="rate-down">0 B/s</strong><span class="muted">下载</span></div><div class="metric-sub"><span id="rate-up" class="muted">0 B/s</span><span class="muted">上传</span></div></article>
-          <article class="card metric"><span class="metric-label">累计流量</span><div class="metric-value"><strong id="total-down">0 B</strong><span class="muted">下载</span></div><div class="metric-sub"><span id="total-up" class="muted">0 B</span><span class="muted">上传</span></div></article>
+          <article class="card metric" title="实时下载速率；小字为累计下载流量">
+            <span class="metric-label">下载流量</span>
+            <div class="metric-value"><strong id="rate-down">0 B/s</strong></div>
+            <div class="metric-sub"><span id="total-down" class="muted">累计 0 B</span></div>
+          </article>
+          <article class="card metric" title="实时上传速率；小字为累计上传流量">
+            <span class="metric-label">上传流量</span>
+            <div class="metric-value"><strong id="rate-up">0 B/s</strong></div>
+            <div class="metric-sub"><span id="total-up" class="muted">累计 0 B</span></div>
+          </article>
           <article class="card metric"><span class="metric-label">内存占用</span><div class="metric-value"><strong id="memory">—</strong></div><div class="metric-sub"><span class="muted">mihomo 进程</span></div></article>
           <article class="card metric"><span class="metric-label">活动连接</span><div class="metric-value"><strong id="connections-count">0</strong></div><div class="metric-sub"><span class="muted">当前连接数</span></div></article>
           <article class="card metric"><span class="metric-label">运行时长</span><div class="metric-value"><strong id="uptime">—</strong></div><div class="metric-sub"><span id="started-at" class="muted">—</span></div></article>
           <article class="card metric"><span class="metric-label">监听端口</span><div class="metric-value"><strong id="ports">—</strong></div><div class="metric-sub"><span id="allow-lan" class="muted">—</span></div></article>
+        </div>
+
+        <div class="stats-row stats-row-primary">
+          <article class="card distribution-card">
+            <div class="card-head">
+              <div><h2>流量分布</h2></div>
+              <div class="segmented" role="group" aria-label="流量分布统计范围">
+                <button id="dist-today" type="button" class="is-active" aria-pressed="true">今日</button>
+                <button id="dist-month" type="button" aria-pressed="false">本月</button>
+              </div>
+            </div>
+            <div class="dist-head">
+              <strong id="dist-total">—</strong>
+              <span id="dist-compare" class="badge" hidden></span>
+            </div>
+            <div class="dist-bar" aria-hidden="true"><i id="dist-bar-proxy"></i><i id="dist-bar-direct"></i></div>
+            <div class="dist-rows">
+              <div class="dist-row"><span class="dist-dot proxy" aria-hidden="true"></span><span class="dist-name">代理</span><strong id="dist-proxy">—</strong></div>
+              <div class="dist-row"><span class="dist-dot direct" aria-hidden="true"></span><span class="dist-name">直连</span><strong id="dist-direct">—</strong></div>
+            </div>
+          </article>
+
+          <article class="card heatmap-card">
+            <div class="card-head">
+              <div><h2>流量热力图</h2><p class="muted">近 12 个月每日流量（上传 + 下载）</p></div>
+              <strong id="heatmap-total" class="heatmap-total">—</strong>
+            </div>
+            <div class="heatmap">
+              <div class="heatmap-body">
+                <div class="heatmap-weekdays" aria-hidden="true"><span></span><span>周一</span><span></span><span>周三</span><span></span><span>周五</span><span></span></div>
+                <div class="heatmap-main">
+                  <div id="heatmap-months" class="heatmap-months" aria-hidden="true"></div>
+                  <div id="heatmap-grid" class="heatmap-grid" role="img" aria-label="近 12 个月每日流量热力图"></div>
+                </div>
+              </div>
+              <div class="heatmap-foot">
+                <span id="heatmap-summary" class="muted">—</span>
+                <span class="heatmap-legend muted" aria-hidden="true">极少<i class="level-0"></i><i class="level-1"></i><i class="level-2"></i><i class="level-3"></i><i class="level-4"></i>很多</span>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div class="stats-row stats-row-lists">
+          <article class="card stat-card">
+            <div class="card-head"><div><h2>供应商</h2><p class="muted">累计流量</p></div><button type="button" class="link-button" data-stats-more="providers">查看更多</button></div>
+            <div id="stats-providers" class="stat-list"><p class="empty">暂无统计数据</p></div>
+          </article>
+          <article class="card stat-card">
+            <div class="card-head"><div><h2>策略组</h2><p class="muted">累计流量</p></div><button type="button" class="link-button" data-stats-more="groups">查看更多</button></div>
+            <div id="stats-groups" class="stat-list"><p class="empty">暂无统计数据</p></div>
+          </article>
+          <article class="card stat-card">
+            <div class="card-head"><div><h2>热门节点</h2><p class="muted">累计流量</p></div><button type="button" class="link-button" data-stats-more="nodes">查看更多</button></div>
+            <div id="stats-nodes" class="stat-list"><p class="empty">暂无统计数据</p></div>
+          </article>
         </div>
 
         <article class="card">
@@ -269,6 +333,15 @@
     <div class="dialog-head"><h2 id="connection-title">连接详情</h2><button type="button" class="icon-button" data-close="connection-dialog" aria-label="关闭">×</button></div>
     <div class="dialog-body"><dl id="connection-detail" class="connection-detail"></dl></div>
     <div class="dialog-foot"><button id="connection-close" type="button" class="danger">关闭连接</button><button type="button" data-close="connection-dialog">返回</button></div>
+  </dialog>
+
+  <dialog id="stats-dialog" class="dialog stats-dialog" aria-labelledby="stats-dialog-title">
+    <div class="dialog-head"><h2 id="stats-dialog-title">累计流量</h2><button type="button" class="icon-button" data-close="stats-dialog" aria-label="关闭">×</button></div>
+    <div class="dialog-body">
+      <p class="muted dialog-note">按累计流量排序，最多显示 20 项。</p>
+      <div id="stats-dialog-list" class="stat-list"></div>
+    </div>
+    <div class="dialog-foot"><button type="button" data-close="stats-dialog">关闭</button></div>
   </dialog>
 
   <dialog id="password-dialog" class="dialog dialog-narrow" aria-labelledby="password-title">

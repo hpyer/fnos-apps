@@ -1,4 +1,4 @@
-const BYTE_UNITS = ['KiB', 'MiB', 'GiB', 'TiB'];
+const BYTE_UNITS = ['KB', 'MB', 'GB', 'TB', 'PB', 'EB'];
 
 export function formatBytes(value, { rate = false } = {}) {
   const number = Number(value);
@@ -9,6 +9,28 @@ export function formatBytes(value, { rate = false } = {}) {
   while (size >= 1024 && unit < BYTE_UNITS.length - 1) { size /= 1024; unit += 1; }
   const text = size >= 100 ? size.toFixed(0) : size >= 10 ? size.toFixed(1) : size.toFixed(2);
   return `${text} ${BYTE_UNITS[unit]}${rate ? '/s' : ''}`;
+}
+
+/** Change label for the traffic distribution comparison, e.g. "↑ 12% 对比昨日". */
+export function changeText(current, previous, label = '') {
+  const value = Number(current) || 0;
+  const base = Number(previous) || 0;
+  const suffix = label ? ` ${label}` : '';
+  if (base > 0) {
+    const percent = Math.round(Math.abs(value - base) / base * 100);
+    if (percent === 0) return `持平${suffix}`;
+    return `${value >= base ? '↑' : '↓'} ${percent}%${suffix}`;
+  }
+  return value > 0 ? '新增流量' : '';
+}
+
+/** Heatmap intensity 0–4 relative to the busiest cell. */
+export function heatLevel(total, max) {
+  const value = Number(total) || 0;
+  const peak = Number(max) || 0;
+  if (value <= 0 || peak <= 0) return 0;
+  if (value >= peak) return 4;
+  return Math.max(1, Math.min(4, Math.ceil(value / peak * 4)));
 }
 
 export function formatDuration(milliseconds) {
