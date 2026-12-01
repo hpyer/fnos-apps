@@ -17,7 +17,8 @@ const state = {
   logs: [],
   view: 'overview',
   configLoaded: false,
-  configDirty: false,
+  configData: null,
+  editor: { kind: '', id: '', name: '', applied: false, dirty: false },
   settingsDirty: false,
   starting: false,
   data: null,
@@ -450,6 +451,8 @@ async function refreshStatus() {
   try {
     const status = await get('status');
     const runningBefore = state.coreRunning;
+    const prepActiveBefore = state.preparation?.active === true;
+    const readyBefore = state.status?.readiness?.ready;
     state.coreRunning = status.core.running === true;
     if (!status.core.running) {
       state.proxies = null;
@@ -462,12 +465,17 @@ async function refreshStatus() {
     renderSidebar(status);
     renderMetrics(status);
     renderQuickGroup();
-    renderSubscriptions();
-    updateConfigMeta();
+    renderConfigSources();
+    updateConfigPanelMeta();
     renderConfigDataHint();
     renderPreparation();
     renderSettingsForm(false);
-    if (state.view === 'settings') renderCoreVersions();
+    if (state.view === 'settings') {
+      renderCoreVersions();
+      if ((prepActiveBefore && !state.preparation?.active) || (readyBefore !== undefined && readyBefore !== status.readiness?.ready)) {
+        refreshData().catch(() => {});
+      }
+    }
     renderJob();
     handleJobTransition(status.job);
     if (runningBefore !== state.coreRunning && state.view === 'overview') refreshStats();
@@ -951,10 +959,36 @@ function wireConnections() {
 
 /* ------------------------------------------------------------------ config */
 
-function updateConfigMeta() {
-  const config = state.status?.config;
-  if (!config) return;
-  $('config-meta').textContent = `${configKindLabel(config.kind)} · ${formatTime(config.updatedAt)} · ${formatBytes(config.size)}`;
+function isDefaultConfigActive() {
+  return state.status?.config?.activeKind !== 'subscription';
+}
+
+function updateConfigPanelMeta() {
+  const statusConfig = state.status?.config;
+  const data = state.configData;
+  const active = data?.active || (statusConfig ? {
+    kind: statusConfig.activeKind,
+    name: statusConfig.activeName,
+    updatedAt: statusConfig.updatedAt,
+    size: statusConfig.size,
+  } : null);
+  if (active) {
+    const sourceLabel = active.kind === 'subscription' ? `订阅「${active.name}」` : '默认配置';
+    const runtimeSize = data?.runtime?.size ?? active.size;
+    $('config-meta').textContent = `当前来源：${sourceLabel} · ${formatTime(active.updatedAt)} · ${formatBytes(runtimeSize)}`;
+  }
+  const managed = data?.managedKeys || statusConfig?.managedKeys || [];
+  $('config-managed-hint').hidden = false;
+  $('config-managed-hint').textContent = `运行配置 = 当前配置源 + 应用接管项（${managed.join('、')}），Controller secret 已脱敏。`;
+}
+
+async function refreshRuntimeConfigPreview() {
+  try {
+    const data = await get('config');
+    state.configData = data;
+    $('config-runtime').value = data.runtime?.source || '';
+    updateConfigPanelMeta();
+  } catch { /* keep previous preview */ }
 }
 
 function renderConfigDataHint() {
@@ -988,36 +1022,65 @@ async function loadBackups() {
   } catch { /* backup list is optional */ }
 }
 
-function renderManagedHint(managed) {
-  $('config-managed-hint').hidden = !managed?.length;
-  $('config-managed-hint').textContent = managed?.length ? `由系统接管：${managed.join('、')}。` : '';
-}
-
 async function ensureConfig(force = false) {
   if (state.configLoaded && !force) return;
   try {
     const data = await get('config');
-    $('config-source').value = data.source;
-    $('config-meta').textContent = `${configKindLabel(data.kind)} · ${formatTime(data.updatedAt)} · ${formatBytes(data.size ?? data.source.length)}`;
-    renderManagedHint(data.managedKeys);
+    state.configData = data;
+    $('config-runtime').value = data.runtime?.source || '';
     state.configLoaded = true;
-    state.configDirty = false;
-    await loadBackups();
+    updateConfigPanelMeta();
   } catch (error) {
     notify(error.message, 'error');
   }
 }
 
+async function openConfigEditor({ kind, item = null }) {
+  const isDefault = kind === 'default';
+  const metaEl = $('config-editor-meta');
+  if (isDefault) {
+    const data = await act(() => get('config'), '');
+    if (!data) return;
+    state.configData = data;
+    const def = data.defaultConfig || {};
+    const applied = isDefaultConfigActive();
+    state.editor = { kind: 'default', id: '', name: '默认配置', applied, dirty: false };
+    $('config-editor-title').textContent = '编辑默认配置';
+    const metaParts = [def.updatedAt ? `更新于 ${formatTime(def.updatedAt)}` : '', formatBytes(def.size ?? 0)].filter(Boolean);
+    metaEl.textContent = metaParts.join(' · ');
+    $('config-source').value = def.source ?? data.source ?? '';
+    $('editor-default-bar').hidden = false;
+    $('save-config').textContent = applied ? '保存并应用' : '保存';
+    await loadBackups();
+  } else {
+    const data = await act(() => post('subscription/preview', { id: item.id }), '');
+    if (!data) return;
+    const applied = item.applied === true;
+    state.editor = { kind: 'subscription', id: item.id, name: data.name, applied, dirty: false };
+    $('config-editor-title').textContent = `编辑订阅 · ${data.name}`;
+    const metaText = [data.updatedAt ? `更新于 ${formatTime(data.updatedAt)}` : '已缓存', formatBytes(data.size ?? 0)].join(' · ');
+    metaEl.replaceChildren(
+      node('span', metaText),
+      node('span', '· 下次更新后将覆盖', 'dialog-foot-warn'),
+    );
+    $('config-source').value = data.source || '';
+    $('editor-default-bar').hidden = true;
+    $('save-config').textContent = applied ? '保存并应用' : '保存';
+  }
+  $('config-editor-dialog').showModal();
+  $('config-source').focus();
+}
+
 function wireConfig() {
-  $('config-source').addEventListener('input', () => { state.configDirty = true; });
+  $('refresh-config').addEventListener('click', () => ensureConfig(true));
+  $('config-source').addEventListener('input', () => { state.editor.dirty = true; });
   $('load-template-config').addEventListener('click', async () => {
-    if (state.configDirty && !(await askConfirm('载入默认模板', '当前编辑内容会被默认模板替换（不会立即保存）。'))) return;
+    if (state.editor.dirty && !(await askConfirm('恢复默认配置', '当前编辑内容会被默认配置模板替换（不会立即保存）。'))) return;
     const data = await act(() => get('config/template'), '', { silent: true });
     if (!data) return notify(state.lastError || '读取默认模板失败', 'error', 6000);
     $('config-source').value = data.source;
-    state.configDirty = true;
-    state.configLoaded = true;
-    notify('已载入默认模板：在 proxy-providers 中填入订阅链接后保存并应用', 'info', 7000);
+    state.editor.dirty = true;
+    notify('已载入默认配置模板：确认后点击保存即可生效', 'info', 6000);
   });
   $('import-config-button').addEventListener('click', () => $('import-config').click());
   $('import-config').addEventListener('change', async () => {
@@ -1028,7 +1091,7 @@ function wireConfig() {
       const text = await file.text();
       if (!text.trim()) return notify('文件内容为空', 'warning');
       $('config-source').value = text;
-      state.configDirty = true;
+      state.editor.dirty = true;
       notify(`已载入 ${file.name}，保存前会自动校验`, 'info');
     } catch (error) {
       notify(`读取文件失败：${error.message}`, 'error');
@@ -1036,54 +1099,67 @@ function wireConfig() {
       $('import-config').value = '';
     }
   });
-  $('save-config').addEventListener('click', async () => {
-    const source = $('config-source').value;
-    if (!source.trim()) return notify('配置内容不能为空', 'warning');
-    if (/url:\s*""/.test(source)) {
-      const replace = await askConfirm('订阅链接尚未填入', '配置中的订阅链接还是空的，保存后不会有代理节点。仍要保存吗？');
-      if (!replace) return;
-    }
-    const buttonEl = $('save-config');
-    buttonEl.disabled = true;
-    buttonEl.textContent = '准备并应用中…';
-    watchPreparation();
-    const result = await act(() => post('config/save', { source }), '', { silent: true });
-    buttonEl.disabled = false;
-    buttonEl.textContent = '保存并应用';
-    if (!result) return reportLongActionError('配置应用失败');
-    if (result.configSaved === false) notify('配置无变化，未保存', 'info');
-    else notify('配置已校验、保存并应用', 'success');
-    state.configLoaded = false;
-    state.configDirty = false;
-    await ensureConfig(true);
-    await refreshStatus();
-    if (state.view === 'proxies') refreshProxies();
-  });
   $('validate-config').addEventListener('click', async () => {
     const buttonEl = $('validate-config');
     buttonEl.disabled = true;
     watchPreparation();
-    const result = await act(() => post('config/validate', { source: $('config-source').value }), '', { silent: true });
+    const result = await act(() => post('config/validate', { source: $('config-source').value, kind: state.editor.kind || 'default' }), '', { silent: true });
     buttonEl.disabled = false;
     if (!result) return reportLongActionError('配置校验失败');
     const info = result.info || {};
     const ports = Object.entries(info.ports || {}).map(([name, port]) => `${name}:${port}`).join('，') || '未配置端口';
     notify(`配置校验通过（${ports}）`, 'success', 5000);
   });
-  $('refresh-config').addEventListener('click', async () => {
-    if (state.configDirty && !(await askConfirm('重新载入配置', '当前编辑内容尚未保存，重新载入会丢弃这些修改。'))) return;
+  $('save-config').addEventListener('click', async () => {
+    const source = $('config-source').value;
+    if (!source.trim()) return notify('配置内容不能为空', 'warning');
+    const isDefault = state.editor.kind === 'default';
+    if (isDefault && /url:\s*""/.test(source)) {
+      const replace = await askConfirm('订阅链接尚未填入', '配置中的订阅链接还是空的，保存后不会有代理节点。仍要保存吗？');
+      if (!replace) return;
+    }
+    const buttonEl = $('save-config');
+    const prevLabel = buttonEl.textContent;
+    buttonEl.disabled = true;
+    buttonEl.textContent = '准备并保存中…';
+    watchPreparation();
+    const result = await act(() => (
+      isDefault
+        ? post('config/save', { source })
+        : post('subscription/save', { id: state.editor.id, source })
+    ), '', { silent: true });
+    buttonEl.disabled = false;
+    buttonEl.textContent = prevLabel;
+    if (!result) return reportLongActionError('配置保存失败');
+    state.editor.dirty = false;
+    $('config-editor-dialog').close();
+    if (result.configSaved === false) notify('配置无变化，未保存', 'info');
+    else if (result.appliedToRuntime) notify(isDefault ? '默认配置已校验、保存并应用' : '订阅配置已校验、保存并应用', 'success');
+    else notify(isDefault ? '默认配置已保存（当前仍使用订阅配置）' : '订阅本地修改已保存（下次更新订阅后将覆盖）', 'success');
     await ensureConfig(true);
+    await refreshStatus();
+    if (state.view === 'proxies') refreshProxies();
   });
   $('restore-backup').addEventListener('click', async () => {
     const id = $('backup-select').value;
     if (!id) return notify('请选择一个备份', 'warning');
-    if (!(await askConfirm('恢复配置备份', '将使用所选备份替换当前配置，并重启内核。'))) return;
+    const msg = isDefaultConfigActive()
+      ? '将使用所选备份替换默认配置，并重新应用运行配置。'
+      : '将使用所选备份替换默认配置（当前仍使用订阅配置）。';
+    if (!(await askConfirm('恢复默认配置备份', msg))) return;
     watchPreparation();
-    const result = await act(() => post('config/restore', { id }), '配置已从备份恢复');
+    const result = await act(() => post('config/restore', { id }), '默认配置已从备份恢复');
     if (result) {
-      state.configLoaded = false;
+      const data = await act(() => get('config'), '', { silent: true });
+      if (data) {
+        state.configData = data;
+        $('config-source').value = data.defaultConfig?.source ?? '';
+        state.editor.dirty = false;
+      }
+      await loadBackups();
       await ensureConfig(true);
       await refreshStatus();
+      if (state.view === 'proxies') refreshProxies();
     }
   });
   $('delete-backup').addEventListener('click', async () => {
@@ -1097,38 +1173,87 @@ function wireConfig() {
 
 /* ------------------------------------------------------------ subscriptions */
 
-function renderSubscriptions() {
-  const list = $('subscription-list');
-  const subscriptions = state.status?.subscriptions || [];
-  if (!subscriptions.length) {
-    list.replaceChildren(node('p', '尚未添加订阅，可新增订阅或直接在下方编辑配置。', 'empty'));
-    return;
+function renderConfigSources() {
+  const list = $('config-source-list');
+  const statusConfig = state.status?.config || {};
+  const defaultActive = isDefaultConfigActive();
+  const cards = [];
+
+  const defCard = node('div', '', `subscription-card${defaultActive ? ' is-active' : ''}`);
+  const defHead = node('div', '', 'subscription-head');
+  const defTitle = node('div', '', 'subscription-title');
+  defTitle.append(node('strong', '默认配置'), node('span', '本地', 'badge'));
+  if (defaultActive) defTitle.append(node('span', '当前使用', 'badge good'));
+  const defActions = node('div', '', 'subscription-actions');
+  if (!defaultActive) {
+    defActions.append(button('启用', {
+      className: 'primary',
+      onClick: async () => {
+        if (!(await askConfirm('切换到默认配置', '将使用默认配置叠加应用接管设置并重启内核（订阅配置内容会保留）。'))) return;
+        await runSourceAction('config/activate-default', {}, '已切换到默认配置', true);
+      },
+    }));
   }
-  list.replaceChildren(...subscriptions.map(item => {
-    const card = node('div', '', 'subscription-card');
+  defActions.append(button('编辑', {
+    onClick: () => openConfigEditor({ kind: 'default' }),
+  }));
+  defHead.append(defTitle, defActions);
+  const defMeta = node('div', '', 'subscription-meta');
+  defMeta.append(
+    node('span', configKindLabel(statusConfig.defaultKind || 'default')),
+    node('span', statusConfig.defaultUpdatedAt ? `更新于 ${formatTime(statusConfig.defaultUpdatedAt)}` : '尚未修改'),
+    node('span', formatBytes(statusConfig.defaultSize || 0)),
+  );
+  defCard.append(defHead, defMeta);
+  cards.push(defCard);
+
+  const subscriptions = state.status?.subscriptions || [];
+  for (const item of subscriptions) {
+    const card = node('div', '', `subscription-card${item.applied ? ' is-active' : ''}`);
     const head = node('div', '', 'subscription-head');
     const title = node('div', '', 'subscription-title');
     title.append(node('strong', item.name));
-    if (item.applied) title.append(node('span', '当前配置', 'badge good'));
+    if (item.applied) title.append(node('span', '当前使用', 'badge good'));
     if (item.allowPrivateNetwork) title.append(node('span', '允许内网', 'badge warn'));
     const actions = node('div', '', 'subscription-actions');
+    if (!item.applied) {
+      actions.append(button('启用', {
+        className: 'primary',
+        onClick: async () => {
+          if (!(await askConfirm('启用订阅配置', `将使用订阅「${item.name}」叠加应用接管设置并重启内核（默认配置不会被覆盖）。`))) return;
+          await runSourceAction('subscription/apply', { id: item.id }, '订阅配置已启用', true);
+        },
+      }));
+    }
     actions.append(
-      button('更新', { onClick: () => runSubscriptionAction('subscription/update', item.id, '订阅已更新') }),
-      button('应用', { className: 'primary', onClick: async () => {
-        if (!(await askConfirm('应用订阅配置', `将使用订阅「${item.name}」替换当前配置，并重启内核。`))) return;
-        await runSubscriptionAction('subscription/apply', item.id, '订阅配置已应用', true);
-      } }),
-      button('编辑', { onClick: async event => {
-        const buttonEl = event.currentTarget;
-        buttonEl.disabled = true;
-        try { await openSubscriptionDialog(item); }
-        finally { buttonEl.disabled = false; }
-      } }),
-      button('删除', { className: 'danger', onClick: async () => {
-        if (!(await askConfirm('删除订阅', `将删除订阅「${item.name}」及其本地缓存内容。`))) return;
-        const result = await act(() => post('subscription/delete', { id: item.id }), '订阅已删除');
-        if (result) refreshStatus();
-      } }),
+      button('更新', {
+        onClick: async () => {
+          const result = await runSourceAction('subscription/update', { id: item.id }, '', item.applied);
+          if (!result) return;
+          if (result.reapplied) notify(`订阅「${item.name}」已更新并自动重新应用`, 'success');
+          else if (result.unchanged) notify(`订阅「${item.name}」内容无变化`, 'info');
+          else notify(`订阅「${item.name}」已更新`, 'success');
+        },
+      }),
+      button('编辑', { onClick: () => openConfigEditor({ kind: 'subscription', item }) }),
+      button('设置', {
+        onClick: async event => {
+          const buttonEl = event.currentTarget;
+          buttonEl.disabled = true;
+          try { await openSubscriptionDialog(item); }
+          finally { buttonEl.disabled = false; }
+        },
+      }),
+      button('删除', {
+        className: 'danger',
+        disabled: item.applied,
+        title: item.applied ? '请先切换到默认配置或其他订阅后再删除' : '删除该订阅',
+        onClick: async () => {
+          if (!(await askConfirm('删除订阅', `将删除订阅「${item.name}」及其本地缓存内容。`))) return;
+          const result = await act(() => post('subscription/delete', { id: item.id }), '订阅已删除');
+          if (result) refreshStatus();
+        },
+      }),
     );
     head.append(title, actions);
     const url = node('div', item.urlMasked, 'subscription-url');
@@ -1141,21 +1266,27 @@ function renderSubscriptions() {
     );
     card.append(head, url, meta);
     if (item.lastError) card.append(node('p', item.lastError, 'subscription-error'));
-    return card;
-  }));
+    cards.push(card);
+  }
+
+  list.replaceChildren(...cards);
 }
 
-async function runSubscriptionAction(action, id, message, reloadConfig = false) {
+async function runSourceAction(action, body, message, reloadConfig = false) {
   const buttonEls = [...document.querySelectorAll('.subscription-actions button')];
   for (const item of buttonEls) item.disabled = true;
   if (reloadConfig) watchPreparation();
-  const result = await act(() => post(action, { id }), message);
+  const result = await act(() => post(action, body), message);
   for (const item of buttonEls) item.disabled = false;
   if (result) {
     if (result.augmented?.length) notify('订阅未包含策略组或规则，已自动补充「节点选择 / 自动选择」和基础规则', 'warning', 9000);
     await refreshStatus();
-    if (reloadConfig) { state.configLoaded = false; await ensureConfig(true); }
+    if (reloadConfig) {
+      await ensureConfig(true);
+      if (state.view === 'proxies') refreshProxies();
+    }
   }
+  return result;
 }
 
 async function openSubscriptionDialog(item = null) {
@@ -1482,7 +1613,7 @@ function wireSettings() {
       userAgentSuffix: $('set-ua-suffix').value.trim(),
       password,
     }), '设置已保存');
-    if (result) { state.settingsDirty = false; await refreshStatus(); renderSettingsForm(true); }
+    if (result) { state.settingsDirty = false; await refreshStatus(); renderSettingsForm(true); if (state.configLoaded) refreshRuntimeConfigPreview(); }
   });
   $('set-data-model').addEventListener('change', () => {
     const selected = $('set-data-model').selectedOptions[0];
@@ -1499,6 +1630,19 @@ function wireSettings() {
       urls,
     }), '数据设置已保存');
     if (result) { state.data = result; renderData(); }
+  });
+  $('refresh-data').addEventListener('click', async () => {
+    const btn = $('refresh-data');
+    btn.disabled = true;
+    btn.textContent = '刷新中…';
+    const data = await act(() => get('data'), '', { silent: true });
+    btn.disabled = false;
+    btn.textContent = '刷新文件状态';
+    if (data) {
+      state.data = data;
+      renderData();
+      notify('已刷新外部数据文件信息', 'success', 2500);
+    }
   });
   $('sync-all-data').addEventListener('click', async () => {
     const button = $('sync-all-data');
@@ -1726,6 +1870,7 @@ function wireSideControls() {
     await refreshStatus();
     if (result) notify(enabled ? (result.environment?.tunActive ? '增强模式已开启' : '已记录，启动 Core 后自动开启') : '增强模式已关闭', 'success');
     if (result && state.view === 'proxies') refreshProxies();
+    if (result && state.configLoaded) refreshRuntimeConfigPreview();
   });
   const modeMenu = $('mode-menu');
   const modeTrigger = $('mode-trigger');
@@ -1747,6 +1892,7 @@ function wireSideControls() {
     if (!result) return;
     await refreshStatus();
     refreshProxies();
+    if (state.configLoaded) refreshRuntimeConfigPreview();
     if (mode === 'global') notify('已切换到全局模式；请在 GLOBAL 策略组选择出口节点，若为 DIRECT 则不会经过代理', 'warning', 7000);
     else notify(`已切换为${modeLabel(mode)}模式`, 'success');
   });

@@ -197,31 +197,20 @@
 
       <section id="view-config" class="view" hidden>
         <article class="card">
-          <div class="card-head"><div><h2>订阅</h2><p class="muted">下载内容不会自动应用，需手动确认</p></div><div class="actions"><button id="add-subscription" type="button" class="primary">新增订阅</button></div></div>
-          <div id="subscription-list" class="subscription-list"><p class="empty">尚未添加订阅</p></div>
+          <div class="card-head"><div><h2>配置源</h2><p class="muted">默认配置与订阅同级，启用项将叠加应用接管设置生成运行配置；当前订阅更新后自动生效</p></div><div class="actions"><button id="add-subscription" type="button" class="primary">新增订阅</button></div></div>
+          <div id="config-source-list" class="subscription-list"><p class="empty">正在读取配置源…</p></div>
         </article>
 
         <article class="card editor-card">
-          <div class="card-head"><div><h2>当前运行配置</h2><p id="config-meta" class="muted">—</p></div><div class="actions"><button id="refresh-config" type="button">重新载入</button></div></div>
-          <p id="config-managed-hint" class="managed-hint" hidden></p>
-          <p id="config-data-hint" class="managed-hint data-hint" hidden></p>
-          <textarea id="config-source" spellcheck="false" aria-label="Clash 配置内容" placeholder="mixed-port: 7890&#10;mode: rule&#10;proxies: []&#10;rules:&#10;  - MATCH,DIRECT"></textarea>
-          <div class="editor-actions">
-            <span class="muted">保存前自动校验，无变动不会新增备份</span>
-            <input id="import-config" type="file" accept=".yaml,.yml,.txt,text/yaml,text/plain" hidden>
-            <button id="load-template-config" type="button" title="载入默认配置模板，按注释替换订阅链接后保存">载入模板</button>
-            <button id="import-config-button" type="button" title="从当前浏览器所在设备选择配置文件">导入文件</button>
-            <button id="validate-config" type="button">校验</button>
-            <button id="save-config" type="button" class="primary">保存并应用</button>
-          </div>
-          <div class="backup-row">
-            <label for="backup-select">配置备份</label>
-            <select id="backup-select"><option value="">选择备份…</option></select>
-            <div class="backup-actions">
-              <button id="restore-backup" type="button">恢复</button>
-              <button id="delete-backup" type="button" class="danger">删除</button>
+          <div class="card-head config-panel-head">
+            <div><h2>运行配置（只读）</h2><p id="config-meta" class="muted">—</p></div>
+            <div class="actions config-panel-actions">
+              <button id="refresh-config" type="button">重新载入</button>
             </div>
           </div>
+          <p id="config-managed-hint" class="managed-hint" hidden></p>
+          <p id="config-data-hint" class="managed-hint data-hint" hidden></p>
+          <textarea id="config-runtime" readonly spellcheck="false" aria-label="运行中配置（只读）"></textarea>
         </article>
       </section>
 
@@ -299,12 +288,18 @@
         </article>
 
         <article class="card">
-          <div class="card-head"><div><h2>外部数据</h2><p class="muted">GeoIP / GeoSite / ASN / Smart 模型</p></div></div>
+          <div class="card-head config-panel-head">
+            <div><h2>外部数据</h2><p class="muted">GeoIP / GeoSite / ASN / Smart 模型</p></div>
+            <div class="actions">
+              <button id="refresh-data" type="button" title="重新读取本地已下载的外部数据文件大小与更新时间">刷新文件状态</button>
+              <button id="sync-all-data" type="button">全部立即同步</button>
+              <button id="save-data-settings" type="button" class="primary">保存数据设置</button>
+            </div>
+          </div>
           <div class="settings-form compact">
             <div class="switch-row"><span>自动更新外部数据</span><label class="switch"><input id="set-data-auto" type="checkbox" aria-label="自动更新外部数据"><i></i></label></div>
             <div class="setting-row"><label for="set-data-interval">更新间隔（小时）</label><input id="set-data-interval" class="setting-input" type="number" min="1" max="720" inputmode="numeric"></div>
             <div class="setting-row"><label for="set-data-model">Smart 模型版本</label><select id="set-data-model" class="setting-select model-select"></select></div>
-            <div class="actions"><button id="save-data-settings" type="button">保存数据设置</button><button id="sync-all-data" type="button">全部立即同步</button></div>
           </div>
           <div id="data-list" class="data-list"></div>
         </article>
@@ -324,9 +319,39 @@
       <div class="field-row"><label for="sub-url">订阅地址</label><input id="sub-url" type="url" placeholder="https://example.com/subscribe?token=…" spellcheck="false"></div>
       <div class="field-row"><label for="sub-interval">自动更新（小时）</label><input id="sub-interval" type="number" min="0" max="168" value="24"></div>
       <label class="check-row"><input id="sub-allow-private" type="checkbox"><span>允许访问本机或内网地址（仅用于受信任的自建订阅）</span></label>
-      <p class="muted dialog-note">自动更新只下载并校验内容，不会自动应用；0 表示不自动更新。订阅支持 HTTP/HTTPS；HTTP 为明文传输，建议优先使用 HTTPS。默认拒绝解析到回环或内网地址以防 SSRF；如订阅通过本机或局域网服务提供，可手动勾选上方选项并自行承担风险。</p>
+      <p class="muted dialog-note">0 表示不自动更新；当前使用中的订阅更新后会自动校验并应用，失败则保留原配置。支持 HTTP/HTTPS（建议 HTTPS），默认拒绝内网/回环地址，自建服务可按需勾选上方选项。</p>
     </div>
     <div class="dialog-foot"><button type="button" data-close="subscription-dialog">取消</button><button id="save-subscription" type="button" class="primary">保存</button></div>
+  </dialog>
+
+  <dialog id="config-editor-dialog" class="dialog dialog-editor" aria-labelledby="config-editor-title">
+    <div class="dialog-head"><h2 id="config-editor-title">编辑配置</h2><button type="button" class="icon-button" data-close="config-editor-dialog" aria-label="关闭">×</button></div>
+    <div class="dialog-body">
+      <textarea id="config-source" class="editor-dialog-textarea" spellcheck="false" aria-label="配置内容" placeholder="mixed-port: 7890&#10;mode: rule&#10;proxies: []&#10;rules:&#10;  - MATCH,DIRECT"></textarea>
+      <div id="editor-default-bar" class="editor-default-bar">
+        <div id="editor-default-tools" class="editor-tools">
+          <input id="import-config" type="file" accept=".yaml,.yml,.txt,text/yaml,text/plain" hidden>
+          <button id="load-template-config" type="button" title="恢复为默认配置模板（不会立即保存）">恢复默认配置</button>
+          <button id="import-config-button" type="button" title="从当前浏览器所在设备选择配置文件">导入文件</button>
+        </div>
+        <div id="editor-backup-row" class="backup-row">
+          <label for="backup-select">默认配置备份</label>
+          <select id="backup-select"><option value="">选择备份…</option></select>
+          <div class="backup-actions">
+            <button id="restore-backup" type="button">恢复</button>
+            <button id="delete-backup" type="button" class="danger">删除</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="dialog-foot dialog-foot-split">
+      <div id="config-editor-meta" class="dialog-foot-meta muted">—</div>
+      <div class="dialog-foot-actions">
+        <button id="validate-config" type="button">校验</button>
+        <button type="button" data-close="config-editor-dialog">取消</button>
+        <button id="save-config" type="button" class="primary">保存并应用</button>
+      </div>
+    </div>
   </dialog>
 
   <dialog id="connection-dialog" class="dialog dialog-narrow" aria-labelledby="connection-title">
