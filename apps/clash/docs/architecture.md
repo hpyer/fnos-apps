@@ -58,12 +58,13 @@ mihomo 子进程（当前激活槽位）
 
 ## 配置与订阅
 
-- 用户配置保存在 `config/config.yaml`，写入前执行 `mihomo -t`；保存时先校验、再备份（保留最近 10 份，可手动删除），写入失败或应用失败会回滚配置并恢复原 Core。校验会先补齐配置所需的外部数据（内置 Geo 数据优先复制，缺失时才下载），因此首次校验/应用可能触发下载并显示进度。`external-controller*`、`external-ui*`、`secret`、`log-level`、`mixed-port`、`port`、`socks-port` 和 `allow-lan` 由应用接管并在运行时配置中重写；配置页会列出这些被接管的字段。
-- 默认配置（`config-template.mjs`）包含占位的 `proxy-providers → 默认订阅`、`节点选择`（select）与 `自动选择`（url-test）分组，以及私网/国内直连、`MATCH,节点选择` 规则；provider 的 `url` 默认留空（注释提示「填入你的订阅链接」），空链接通过结构校验、启动时立即本地失败而不会发起真实下载。`GET /api/config/template` 返回同一模板，供已有配置「载入模板」。
-- 应用订阅时，如果内容只有 `proxies` 而没有 `proxy-groups` 或 `rules`（机场的「节点列表」格式，空的 `[]` 也视为缺失），`augmentSubscriptionConfig()` 会补充同样的分组和基础规则，并在返回结果中标记 `augmented`；完整配置不会改写。
-- 运行时配置不直接使用用户文件：`yaml.mjs` 只解析顶层字段，删除 `external-controller*`、`external-ui*`、`secret`、`log-level` 以及托管的端口/allow-lan，再追加私有 Unix Socket、随机 secret、日志级别和设置页中的网络参数。JSON 配置同样支持。嵌套结构不做解释，语法语义仍由 `mihomo -t` 判定。
-- 订阅支持 HTTP/HTTPS（HTTP 为明文，建议 HTTPS），默认在下载前解析域名并拒绝回环、RFC1918、链路本地和 CGNAT 地址（SSRF 防护），重定向逐跳复核；`198.18.0.0/15`（benchmark/fake-ip 保留段）不视为内网服务。单条订阅支持显式配置 `allowPrivateNetwork`（默认 `false`），开启后下载及重定向阶段跳过私网/回环地址检查（协议、账号密码、跳数和 8 MiB 大小限制仍保留），由用户自行承担风险。内容上限 8 MiB 且必须是可识别的 Clash 配置。自动更新只下载内容，应用动作由用户确认；下载失败按间隔退避重试（记录 attemptedAt）。
+- 默认配置与订阅配置为同级配置源：默认配置独立保存在 `config/default.yaml`（备份目录 `backups/` 仅备份默认配置，保留最近 10 份），订阅内容保存在 `subscriptions/<id>.yaml`，当前激活配置源记录在 `config/meta.json`（`activeKind`、`activeSubscriptionId`）。旧版 `config/config.yaml` 在首次启动时无损迁移至 `config/default.yaml` 并一次性同步其端口、`mode`、`tunEnabled` 到 `state.json`。
+- 默认配置（`config-template.mjs`）包含占位的 `proxy-providers → 默认订阅`、`节点选择`（select）与 `自动选择`（url-test）分组，以及私网/国内直连、`MATCH,节点选择` 规则；provider 的 `url` 默认留空，空链接通过结构校验、启动时立即本地失败而不会发起真实下载。`GET /api/config/template` 返回同一模板，供「载入模板」。
+- 启用或读取激活订阅时，如果内容只有 `proxies` 而没有 `proxy-groups` 或 `rules`（机场的「节点列表」格式，空的 `[]` 也视为缺失），`augmentSubscriptionConfig()` 会在内存中非破坏性地补充同样的分组和基础规则，并在返回结果中标记 `augmented`；完整配置不会改写，订阅原始缓存保持原样。
+- 运行时配置不直接使用配置源文件：`yaml.mjs` 的 `composeRuntimeConfig()` 只解析顶层字段，删除 `external-controller*`、`external-ui*`、`secret`、`log-level`、`mode` 以及托管的端口/`allow-lan`/`unified-delay`/`tcp-concurrent`，再统一叠加私有 Unix Socket、随机 secret、日志级别、`mode`、网络参数、延迟/并发参数以及 `tun`（增强模式开启时启用 TUN 并补齐 DNS；关闭时若原配置带 `tun` 则强制设为 `enable: false`）。JSON 配置同样支持。嵌套结构不做解释，语法语义仍由 `mihomo -t` 判定。
+- 订阅支持 HTTP/HTTPS（HTTP 为明文，建议 HTTPS），默认在下载前解析域名并拒绝回环、RFC1918、链路本地和 CGNAT 地址（SSRF 防护），重定向逐跳复核；`198.18.0.0/15`（benchmark/fake-ip 保留段）不视为内网服务。单条订阅支持显式配置 `allowPrivateNetwork`（默认 `false`），开启后下载及重定向阶段跳过私网/回环地址检查。非当前订阅的手动/定时更新仅更新缓存；当前激活订阅在手动或定时更新成功后会自动校验并重新组合应用运行配置，校验或重启失败时保留旧缓存与旧运行配置，不中断联网；下载失败按间隔退避重试（记录 attemptedAt）。当前正在使用的订阅禁止直接删除。
 - 配置备份、订阅内容和 Core 元数据均为 `0600`，目录为 `0700`；GeoIP/GeoSite 等外部数据由设置页下载到 `runtime/`；首次启动自动补齐 Core 所需数据。
+- 配置页下方只读展示叠加后的「运行配置」（`secret` 脱敏）；默认配置与各订阅均通过顶部「配置源」列表的「编辑」弹窗修改。默认配置弹窗保留「恢复默认配置」模板载入与 `backups/` 备份管理；订阅弹窗保存至 `subscriptions/<id>.yaml`（当前激活订阅同步校验并重启应用），下次下载更新时覆盖本地修改。
 - 卸载向导 `wizard/uninstall` 提供保留/删除数据单选，默认保留；`uninstall_callback` 仅在用户明确选择删除时清理 `TRIM_PKGVAR`，并校验路径属于本应用。
 
 ## 安全边界
@@ -72,7 +73,7 @@ mihomo 子进程（当前激活槽位）
 
 - 统一网关注入管理员身份；开发模式只监听回环地址并校验 Host。写操作额外要求 JSON、`X-Fnos-Request: 1` 和同源请求，请求体上限 3 MiB，部分响应限制大小。`GET /api/diagnostics` 只读汇总 Core 状态、allow-lan/bind-address、端口、本机网卡地址和本机到代理端口的 TCP 可达性，用于区分监听、防火墙与虚拟机网络问题。
 - Controller 仅使用 Unix Socket，不监听 TCP；即使配置中原本包含 `external-controller: 0.0.0.0:9090` 也会在运行时配置中移除。
-- 不实现任意外部命令或路由修改。增强模式改写配置中的 `tun.enable`，通过既有配置校验/重启流程生效，并在重启后检查 TUN 网卡、`/dev/net/tun` 和内核 `CAP_NET_ADMIN`；未检测到网卡则恢复原配置/原 Core 并报错。`curl -x <mixed-port>` 只能验证代理端口，不能验证 TUN。
+- 不实现任意外部命令或路由修改。增强模式由应用状态 `state.json` 持久化，生成运行配置时通过 `composeRuntimeConfig()` 叠加 `tun.enable` 与必要 DNS，通过既有配置校验/重启流程生效，并在重启后检查 TUN 网卡、`/dev/net/tun` 和内核 `CAP_NET_ADMIN`；未检测到网卡则恢复原开关状态/原 Core 并报错。`curl -x <mixed-port>` 只能验证代理端口，不能验证 TUN。
 - NAS 系统代理通过 root 拥有的 `/usr/local/lib/clash-for-fnos/system-proxy` 维护 `/etc/environment` 中的标记块；helper 只接受 `enable|disable` 和 1–65535 端口，直接执行失败时尝试 `sudo -n`（服务模式已初始化后的 NOPASSWD 规则）；首次初始化或需要管理员密码时，通过 `su` 切换到当前登录管理员并执行 `sudo`，helper/脚本必须是 root 拥有或受控的应用初始化脚本，且不可被组/其他用户写入。权限不足、提权失败或回读状态不一致都会返回错误，由界面把开关恢复为实际状态。
 - API 来源的 Core 要求 SHA256 与大小一致；备用来源没有上游摘要时明确标记，下载后计算并记录 SHA256，界面安装确认中提示。
 
