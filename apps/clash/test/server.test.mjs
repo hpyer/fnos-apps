@@ -36,6 +36,12 @@ function createManager() {
   manager.logsHistory = () => [{ seq: 1, at: new Date().toISOString(), level: 'info', source: 'app', message: 'hello log' }];
   manager.proxies = async () => ({ groups: [], proxies: {} });
   manager.connections = async () => ({ connections: [], uploadTotal: 0, downloadTotal: 0 });
+  manager.statsSummary = () => ({
+    cumulative: { up: 5, down: 7 },
+    distribution: { today: { up: 0, down: 0 }, month: { up: 0, down: 0 } },
+    heatmap: { weeks: 0, cells: [], months: [], total: 0, activeDays: 0 },
+    lists: { providers: [], groups: [], nodes: [] },
+  });
   const record = name => async input => { calls.push([name, input]); return { ok: true, name }; };
   manager.saveConfig = async source => { calls.push(['saveConfig', source]); return { ok: true }; };
   manager.validateConfig = record('validateConfig');
@@ -167,6 +173,12 @@ test('GET 接口返回状态、配置、日志与流量流', async t => {
   const diagnostics = await socketRequest(socket, '/api/diagnostics', { headers: ADMIN });
   assert.equal(diagnostics.status, 200);
   assert.match(diagnostics.text, /测试提示/);
+
+  const stats = await socketRequest(socket, '/api/stats', { headers: ADMIN });
+  assert.equal(stats.status, 200);
+  const statsPayload = JSON.parse(stats.text);
+  assert.deepEqual(statsPayload.cumulative, { up: 5, down: 7 });
+  assert.deepEqual(statsPayload.lists, { providers: [], groups: [], nodes: [] });
 
   const received = await new Promise((resolve, reject) => {
     const request = http.request({ socketPath: socket, path: `${PREFIX}/api/logs/stream`, headers: ADMIN }, response => {

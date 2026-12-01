@@ -122,6 +122,7 @@ export async function serve(manager, { assets, socket, devPort, getCredentialKey
           case `${PREFIX}/api/logs`: return json(response, 200, { logs: manager.logsHistory({ limit: Number(url.searchParams.get('limit')) || 300, minLevel: url.searchParams.get('level') || '' }) });
           case `${PREFIX}/api/proxies`: return json(response, 200, await manager.proxies());
           case `${PREFIX}/api/connections`: return json(response, 200, await manager.connections());
+          case `${PREFIX}/api/stats`: return json(response, 200, manager.statsSummary());
           case `${PREFIX}/api/logs/stream`: {
             sse(response);
             for (const entry of manager.logsHistory({ limit: 200 })) response.write(`data: ${JSON.stringify(entry)}\n\n`);

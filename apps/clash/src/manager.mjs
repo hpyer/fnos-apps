@@ -20,6 +20,7 @@ import { PreparationProgress } from './progress.mjs';
 import { mirrorGithubUrl, normalizeMirror, unmirrorGithubUrl } from './mirror.mjs';
 import { configInfo, directProxies, ensureTunDns, injectController, proxyProviders, setTunEnabled, topLevelValue } from './yaml.mjs';
 import { atomicJSON, atomicWrite, ensureDir, hashFile, pathExists, randomSecret, readJSON, removePath, safeId } from './storage.mjs';
+import { TrafficStats, classifyChains } from './traffic-stats.mjs';
 import { PrivilegeBroker, PrivilegeError } from '@fnos/privilege';
 
 const VERSION_OUTPUT_MAX = 32768;
@@ -141,6 +142,7 @@ export class ClashManager extends EventEmitter {
     this.stateFile = path.join(root, 'state.json');
     this.activeFile = path.join(this.coresDir, 'active.json');
     this.availableFile = path.join(root, 'available.json');
+    this.statsFile = path.join(root, 'stats.json');
     this.logFile = path.join(root, 'logs/manager.log');
     this.state = {
       autoStart: true, autoRestart: true, logLevel: 'info', channel: 'metacubex-stable', controllerSecret: '',
@@ -154,7 +156,12 @@ export class ClashManager extends EventEmitter {
     this.core = null; this.coreState = 'stopped'; this.lastError = '';
     this.coreVersion = ''; this.coreFlavor = ''; this.runtimeMode = ''; this.startedAt = 0;
     this.traffic = { up: 0, down: 0, at: 0 };
-    this.totals = { up: 0, down: 0 };
+    this.sessionTotals = { up: 0, down: 0 };
+    this.trafficStats = new TrafficStats({ now: () => this.now() });
+    this.connectionSamples = new Map();
+    this.topology = null; this.topologyAt = 0;
+    this.statsDirty = false; this.statsBusy = false; this.statsWrite = Promise.resolve();
+    this.statsTimer = null; this.lastStatsFlushAt = 0;
     this.memory = 0; this.connectionCount = 0;
     this.available = { channel: 'metacubex-stable', entries: [], checkedAt: '', error: '', fallback: false };
     this.job = { state: 'idle', action: '', id: '', message: '尚无操作', received: 0, total: 0 };
@@ -327,8 +334,10 @@ export class ClashManager extends EventEmitter {
       await removePath(path.join(this.installedDir, entry.name));
       this.log('warning', `已清理不完整的 Core 版本目录 ${entry.name}`);
     }
+    await this.loadTrafficStats();
     this.log('info', `Clash 管理服务已启动，Core 渠道 ${this.state.channel}`);
     this.startScheduler();
+    this.startTrafficSampling();
     await this.refreshUserAgentPrefix();
     if (this.state.autoStart && this.activeId) {
       this.coreState = 'starting';
@@ -648,6 +657,10 @@ export class ClashManager extends EventEmitter {
     this.restartAttempts = 0;
     await this.refreshMemory();
     this.startStreams();
+    this.connectionSamples.clear();
+    this.trafficStats.resetSession();
+    this.topology = null; this.topologyAt = 0;
+    this.sampleTraffic().catch(() => {});
     if (this.state.autoSystemProxy) {
       try { await this.applySystemProxy(true, { password, user }); }
       catch (error) { this.log('warning', `自动开启 NAS 系统代理失败：${error.message}`); }
@@ -665,6 +678,10 @@ export class ClashManager extends EventEmitter {
     if (this.stoppingIntent || this.closed) return;
     if (!wasRunning) return;
     this.coreState = 'error';
+    this.connectionSamples.clear();
+    this.trafficStats.resetSession();
+    this.topology = null; this.topologyAt = 0;
+    this.flushTrafficStats().catch(() => {});
     this.startedAt = 0;
     this.lastError = details?.error?.message || `Core 意外退出（${details?.code ?? details?.signal ?? '未知'}）`;
     this.log('error', this.lastError);
@@ -684,6 +701,7 @@ export class ClashManager extends EventEmitter {
   }
 
   async stopInternal() {
+    if (this.coreState === 'running') await this.sampleTraffic().catch(() => {});
     this.stoppingIntent = true;
     clearTimeout(this.restartTimer);
     this.restartTimer = null;
@@ -700,6 +718,10 @@ export class ClashManager extends EventEmitter {
     this.traffic = { up: 0, down: 0, at: Date.now() };
     this.connectionCount = 0;
     this.memory = 0;
+    this.connectionSamples.clear();
+    this.trafficStats.resetSession();
+    this.topology = null; this.topologyAt = 0;
+    await this.flushTrafficStats();
     this.lastError = '';
     await removePath(this.socketPath).catch(() => {});
     this.log('info', 'Core 已停止');
@@ -744,16 +766,126 @@ export class ClashManager extends EventEmitter {
     if (now - this.summaryAt < 2000) return;
     this.summaryAt = now;
     const client = this.controller();
-    client.connections().then(data => {
-      this.connectionCount = listenerCount(data?.connections);
-      this.totals = { up: Number(data?.uploadTotal) || 0, down: Number(data?.downloadTotal) || 0 };
-    }).catch(() => {});
     client.memory().then(async data => {
       const value = Number(data?.inuse) || 0;
       if (value > 0) this.memory = value;
       else await this.refreshMemory();
     }).catch(() => { void this.refreshMemory(); });
     client.configs().then(data => { if (typeof data?.mode === 'string') this.runtimeMode = data.mode; }).catch(() => {});
+  }
+
+  /** Load `stats.json`; a corrupt or oversized file must never block startup. */
+  async loadTrafficStats() {
+    this.statsDirty = false;
+    this.lastStatsFlushAt = this.now();
+    try {
+      const info = await stat(this.statsFile);
+      if (!info.isFile() || info.size > 2 * 1024 * 1024) {
+        this.log('warning', '流量统计文件异常或过大，已从空统计开始');
+        return;
+      }
+      const snapshot = JSON.parse(await readFile(this.statsFile, 'utf8'));
+      if (!this.trafficStats.load(snapshot)) {
+        this.log('warning', '流量统计文件版本不受支持，已从空统计开始');
+        return;
+      }
+      const total = this.trafficStats.cumulative.up + this.trafficStats.cumulative.down;
+      this.log('debug', `已加载流量统计：累计 ${total} 字节，${this.trafficStats.days.size} 天`);
+    } catch (error) {
+      if (error.code !== 'ENOENT') this.log('warning', `读取流量统计失败：${error.message}`);
+    }
+  }
+
+  startTrafficSampling() {
+    this.stopTrafficSampling();
+    this.statsTimer = setInterval(() => { this.sampleTraffic().catch(() => {}); }, 3000);
+    this.statsTimer.unref?.();
+  }
+
+  stopTrafficSampling() {
+    if (!this.statsTimer) return;
+    clearInterval(this.statsTimer);
+    this.statsTimer = null;
+  }
+
+  /** Refresh the proxy topology used to classify connection chains (60s TTL). */
+  async loadTrafficTopology() {
+    const now = this.now();
+    if (this.topology && now - this.topologyAt < 60000) return;
+    this.topologyAt = now;
+    try {
+      const data = await this.proxies();
+      const groups = new Set((data.groups || []).map(group => group.name));
+      const nodes = new Set();
+      for (const [name, value] of Object.entries(data.proxies || {})) {
+        if (groups.has(name) || value?.type === 'Direct' || value?.type === 'Reject') continue;
+        nodes.add(name);
+      }
+      const providers = new Map();
+      for (const provider of data.providers || []) {
+        for (const name of provider.proxies || []) if (!providers.has(name)) providers.set(name, provider.name);
+      }
+      this.topology = { groups, nodes, providers };
+    } catch { /* keep the previous topology and retry after the TTL */ }
+  }
+
+  /**
+   * Sample `/connections` from mihomo: the session totals give the authoritative
+   * total delta while per-connection deltas are attributed to groups/nodes/providers.
+   */
+  async sampleTraffic({ force = false } = {}) {
+    if ((this.closed && !force) || this.statsBusy || this.coreState !== 'running' || !this.core) return;
+    this.statsBusy = true;
+    try {
+      await this.loadTrafficTopology();
+      const data = await this.controller().connections();
+      if (this.coreState !== 'running' || !this.core) return;
+      const items = Array.isArray(data?.connections) ? data.connections : [];
+      const next = new Map();
+      const deltas = [];
+      for (const item of items) {
+        const id = String(item?.id || '');
+        if (!id) continue;
+        const up = Number(item.upload) || 0;
+        const down = Number(item.download) || 0;
+        next.set(id, { up, down });
+        const previous = this.connectionSamples.get(id);
+        const deltaUp = previous ? Math.max(0, up - previous.up) : up;
+        const deltaDown = previous ? Math.max(0, down - previous.down) : down;
+        if (!deltaUp && !deltaDown) continue;
+        deltas.push({ up: deltaUp, down: deltaDown, ...classifyChains(item.chains, this.topology) });
+      }
+      this.connectionSamples = next;
+      this.connectionCount = items.length;
+      this.sessionTotals = { up: Number(data?.uploadTotal) || 0, down: Number(data?.downloadTotal) || 0 };
+      if (!this.trafficStats.addSample({ session: this.sessionTotals, connections: deltas, at: this.now() })) return;
+      this.statsDirty = true;
+      const now = this.now();
+      if (now - this.lastStatsFlushAt >= 30000) {
+        this.lastStatsFlushAt = now;
+        await this.flushTrafficStats();
+      }
+    } catch { /* the controller may be restarting; the next sample retries */ }
+    finally {
+      this.statsBusy = false;
+    }
+  }
+
+  /** Serialize writes so a slow disk never interleaves partial stats files. */
+  flushTrafficStats() {
+    if (!this.statsDirty) return this.statsWrite;
+    this.statsDirty = false;
+    this.statsWrite = this.statsWrite
+      .then(() => atomicJSON(this.statsFile, this.trafficStats.snapshot(), 0o600))
+      .catch(error => {
+        this.statsDirty = true;
+        this.log('warning', `保存流量统计失败：${error.message}`);
+      });
+    return this.statsWrite;
+  }
+
+  statsSummary() {
+    return this.trafficStats.summary();
   }
 
   async refreshMemory() {
@@ -1046,7 +1178,7 @@ export class ClashManager extends EventEmitter {
       allowLan: config.info.allowLan === true,
       ports: config.info.ports,
       traffic: this.traffic,
-      totals: this.totals,
+      cumulative: { ...this.trafficStats.cumulative },
       connections: this.connectionCount,
       memory: this.memory,
     } : {
@@ -1062,7 +1194,7 @@ export class ClashManager extends EventEmitter {
       allowLan: config.info.allowLan === true,
       ports: config.info.ports,
       traffic: { up: 0, down: 0, at: 0 },
-      totals: { up: 0, down: 0 },
+      cumulative: { ...this.trafficStats.cumulative },
       connections: 0,
       memory: 0,
     };
@@ -1425,7 +1557,7 @@ export class ClashManager extends EventEmitter {
     const client = this.requireController();
     const data = await client.connections();
     this.connectionCount = listenerCount(data?.connections);
-    this.totals = { up: Number(data?.uploadTotal) || 0, down: Number(data?.downloadTotal) || 0 };
+    this.sessionTotals = { up: Number(data?.uploadTotal) || 0, down: Number(data?.downloadTotal) || 0 };
     const connections = (Array.isArray(data?.connections) ? data.connections : []).slice(0, 2000).map(item => ({
       id: String(item.id || ''),
       network: item.metadata?.network || '',
@@ -1442,7 +1574,7 @@ export class ClashManager extends EventEmitter {
       download: Number(item.download) || 0,
       start: item.start || '',
     }));
-    return { connections, uploadTotal: this.totals.up, downloadTotal: this.totals.down, truncated: Array.isArray(data?.connections) && data.connections.length > 2000 };
+    return { connections, uploadTotal: this.sessionTotals.up, downloadTotal: this.sessionTotals.down, truncated: Array.isArray(data?.connections) && data.connections.length > 2000 };
   }
 
   async closeConnection(id) {
@@ -2115,11 +2247,13 @@ export class ClashManager extends EventEmitter {
     if (this.closed) return;
     this.closed = true;
     clearInterval(this.schedulerTimer);
+    this.stopTrafficSampling();
     clearTimeout(this.restartTimer);
     this.jobController?.abort();
     const jobTask = this.jobTask;
     this.stopStreams();
     this.stoppingIntent = true;
+    if (this.coreState === 'running') await this.sampleTraffic({ force: true }).catch(() => {});
     const process = this.core;
     this.core = null;
     if (process) {
@@ -2127,10 +2261,12 @@ export class ClashManager extends EventEmitter {
       process.dispose();
     }
     this.coreState = 'stopped';
+    this.connectionSamples.clear();
+    this.trafficStats.resetSession();
+    await this.flushTrafficStats();
     try { await this.applySystemProxy(false); }
     catch (error) { this.log('warning', `停止应用时恢复系统代理失败：${error.message}`); }
     await jobTask?.catch(() => {});
     await this.logs?.close();
   }
 }
-

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -728,4 +728,71 @@ test('首次启动下载外部数据时提供准备进度与字节进度', async
   assert.ok(requested.length >= 2, 'GeoIP 与 GeoSite 各下载一次');
   assert.equal((await manager.dataReadiness()).ready, true);
   assert.equal((await manager.status()).preparation.active, false);
+});
+
+test('流量统计累计持久化并在内核与管理服务重启后保留', async t => {
+  const fixture = await setup(t, { control: { growStats: { upload: 100, download: 200 } } });
+  const { manager, root, appRoot } = fixture;
+  await addFakeCore(manager, 'installed-one');
+  await activateManually(manager, 'installed-one');
+  await manager.config.save(configSource(23474));
+  await manager.startCore();
+  await waitFor(() => manager.trafficStats.cumulative.down > 0);
+  await waitFor(() => manager.statsSummary().lists.groups.length > 0);
+
+  const first = manager.statsSummary();
+  assert.ok(first.cumulative.down > 0);
+  assert.ok(first.cumulative.up > 0);
+  assert.equal(first.lists.nodes[0].name, 'Node A');
+  assert.ok(first.lists.groups.some(item => item.name === 'Proxy'));
+  assert.ok(first.distribution.today.proxy.down > 0);
+  assert.equal(first.distribution.today.direct.down, 0);
+
+  await manager.flushTrafficStats();
+  const statsFile = path.join(root, 'stats.json');
+  const saved = JSON.parse(await readFile(statsFile, 'utf8'));
+  assert.equal(saved.cumulative.down, manager.trafficStats.cumulative.down);
+  assert.equal((await stat(statsFile)).mode & 0o777, 0o600);
+
+  // A new Core session must not reset the persisted cumulative totals.
+  await manager.stopCore();
+  const stopped = await manager.status();
+  assert.equal(stopped.core.cumulative.down, manager.trafficStats.cumulative.down);
+  await manager.startCore();
+  await waitFor(() => manager.coreState === 'running');
+  await manager.sampleTraffic().catch(() => {});
+  assert.ok(manager.trafficStats.cumulative.down >= first.cumulative.down);
+
+  // Reopening the manager on the same root restores the persisted totals.
+  await manager.close();
+  const expected = manager.trafficStats.cumulative.down;
+  const stateFile = path.join(root, 'state.json');
+  const state = JSON.parse(await readFile(stateFile, 'utf8'));
+  await writeFile(stateFile, `${JSON.stringify({ ...state, autoStart: false }, null, 2)}\n`, { mode: 0o600 });
+  const restored = new ClashManager(root, { appRoot, platform: 'linux', arch: 'x64', bootstrapData: false });
+  try {
+    await restored.init();
+    assert.equal(restored.statsSummary().cumulative.down, expected);
+    assert.equal(restored.statsSummary().cumulative.down > 0, true);
+  } finally {
+    await restored.close().catch(() => {});
+  }
+});
+
+test('损坏的流量统计文件不阻塞管理服务启动', async t => {
+  const base = await mkdtemp(path.join(os.tmpdir(), 'clash-stats-broken-'));
+  const root = path.join(base, 'var');
+  const appRoot = path.join(base, 'app');
+  await mkdir(appRoot, { recursive: true });
+  await mkdir(root, { recursive: true });
+  await writeFile(path.join(appRoot, 'version'), 'version = 1.0.1\n');
+  await writeFile(path.join(root, 'stats.json'), '{not-json', { mode: 0o600 });
+  const manager = new ClashManager(root, { appRoot, platform: 'linux', arch: 'x64', bootstrapData: false });
+  t.after(async () => {
+    await manager.close().catch(() => {});
+    await rm(base, { recursive: true, force: true });
+  });
+  await manager.init();
+  assert.equal(manager.statsSummary().cumulative.down, 0);
+  assert.equal(manager.statsSummary().heatmap.cells.length > 0, true);
 });

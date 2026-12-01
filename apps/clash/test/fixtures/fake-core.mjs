@@ -61,9 +61,15 @@ const nodes = {
 };
 let connections = [{
   id: 'conn-1', upload: 1024, download: 2048, start: startedAt,
-  chains: ['Node A'], rule: 'Match', rulePayload: '',
+  chains: ['Node A', 'Proxy'], rule: 'Match', rulePayload: '',
   metadata: { network: 'tcp', type: 'HTTP', host: 'example.com', destinationIP: '93.184.216.34', destinationPort: '443', sourceIP: '127.0.0.1', sourcePort: '50000' },
 }];
+let uploadTotal = 1024;
+let downloadTotal = 2048;
+const growth = {
+  upload: Number(control.growStats?.upload) || 0,
+  download: Number(control.growStats?.download) || 0,
+};
 
 function proxiesPayload() {
   const proxies = { ...nodes };
@@ -128,7 +134,17 @@ const server = http.createServer(async (request, response) => {
     if (request.method === 'GET') return send(response, 200, proxiesPayload().proxies[name] || {});
   }
   if (pathname === '/connections') {
-    if (request.method === 'GET') return send(response, 200, { downloadTotal: 2048, uploadTotal: 1024, connections });
+    if (request.method === 'GET') {
+      if (growth.upload || growth.download) {
+        if (connections[0]) {
+          connections[0].upload += growth.upload;
+          connections[0].download += growth.download;
+        }
+        uploadTotal += growth.upload;
+        downloadTotal += growth.download;
+      }
+      return send(response, 200, { downloadTotal, uploadTotal, connections });
+    }
     if (request.method === 'DELETE') { connections = []; return send(response, 204); }
   }
   const connectionMatch = /^\/connections\/(.+)$/.exec(pathname);
