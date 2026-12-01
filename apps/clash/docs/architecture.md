@@ -16,7 +16,8 @@ Node.js 管理服务（clash_for_fnos）
 ├── repository.mjs       渠道/发布资产解析与 SHA256 元数据
 ├── download.mjs         带重试的校验下载
 ├── archive.mjs          gzip 解压与 ELF 架构检查
-└── log-hub.mjs          日志环形缓冲与 SSE 扇出
+├── log-hub.mjs          日志环形缓冲与 SSE 扇出
+└── traffic-stats.mjs    流量采样聚合：累计、日桶、榜单与热力图
         │
 mihomo 子进程（当前激活槽位）
 ├── mixed/http/socks 代理端口
@@ -35,6 +36,14 @@ mihomo 子进程（当前激活槽位）
 - 所有出站请求（订阅下载、外部数据下载、Core 版本检查/下载、应用更新检查）统一经过 `manager.githubFetcher()`/repository 的 fetch 包装：`withUserAgent()` 移除调用方自带的 `user-agent`，写入由 `Mihomo/<内核版本>; ClashForFNOS/<应用版本>` 前缀加用户自定义后缀（默认 `clash.meta; clash`）组成的完整 User-Agent；前缀随内核切换和启动自动刷新，设置页展示生成的前缀。
 - 覆盖安装（不卸载旧版本）时 fnOS 会先停止应用，依次执行 `upgrade_init` → 替换 target → `upgrade_callback`，再重新启动应用。`upgrade_init` 在解包前运行、拿不到新包内容，因此不做文件校验（内置 Core 由管理进程启动时校验并在页面报错）；生命周期脚本一旦失败，原因必须写入 `TRIM_TEMP_LOGFILE`，否则应用中心只显示「执行脚本出错且原因未知」。
 - 日志中心对 Controller secret、`secret/password/token` 字段和 URL 查询参数脱敏；`logs/manager.log` 达到 2 MiB 时轮转为 `manager.log.1`。生命周期脚本另将管理进程标准输出写入 `logs/stdout.log`，避免与结构化日志并发写同一文件。
+
+## 流量统计
+
+- `traffic-stats.mjs` 负责聚合，`manager.mjs` 负责采样：Core 运行时每 3 秒读取 Controller `/connections`，用 `uploadTotal/downloadTotal` 的会话差分累加持久化累计；按连接 id 的增量把流量归因到代理/直连、策略组、节点和 `proxy-providers` 供应商。判断策略组不看链顺序，而是看 `/proxies` 中该项是否带 `all`；节点归属供应商来自 `/providers/proxies`，拓扑每 60 秒刷新。
+- 每日桶按 NAS 本地日期记录 up/down 与代理/直连拆分，保留 400 天。`GET /api/stats` 返回累计、今日/本月分布、最近 365 天热力图（周一开头的 53/54 列、月份标签）与三类 Top 20 榜单（页面默认展示前 5 项，「查看更多」弹窗展示前 20 项）；今日对比昨日，本月对比上月同期，榜单为全量累计，每类实体最多保留 200 条。界面流量单位统一按 1024 换算并显示为 KB/MB/GB/TB/PB/EB。
+- 统计写入 `var/stats.json`（`0600`，原子写入）：有变化时最多每 30 秒落盘一次，停止内核、Core 崩溃、关闭管理服务和停止应用时强制写入。文件损坏、超过 2 MiB 或版本不支持时只记录 warning 并从空统计开始，不阻塞启动。
+- `status.core.cumulative` 返回持久化累计；连接页仍显示本次 Core 会话的 `uploadTotal/downloadTotal`。采样定时器与页面是否打开无关，页面关闭时仍累计。
+- 两次采样之间关闭的短连接会计入会话总量但无法归因，因此「累计/热力图」可能略高于「代理 + 直连」的合计；统计只覆盖经 Core 的流量，relay 链只归因一个节点。
 
 ## Core 版本槽位
 
@@ -80,5 +89,6 @@ mihomo 子进程（当前激活槽位）
 - `api.github.com` 未认证请求受 IP 速率限制；内置 Core 和已安装版本不受影响。
 - 默认配置中的 provider `url` 默认为空，未填入时该提供商为空、`节点选择` 仍可直接使用 DIRECT；首次准备外部数据的耗时取决于 GitHub 与加速地址的实际速度，界面只展示进度，不能预先估算总时长。
 - 订阅只有节点列表时自动补齐的分组和规则是通用模板，不会根据机场节点做筛选或测速排序。
+- 流量统计从安装本版本后开始，不能回填升级前的历史；累计值超过约 8 PB（按 1024 换算）会超出 JS 安全整数（实际不可达）；relay 链只归因一个节点，短连接归因存在极小残差。
 - 升级会替换 `cores/`，但不会删除私有数据；`cores/active.json` 指向已不存在的内置版本时自动回退到新内置版本。
 - 应用停止时是否保留资源链接、升级/卸载清理顺序、端口占用、跨账户访问和资源占用必须在 x86_64、ARM64 实机验收。
