@@ -44,7 +44,9 @@ function createManager() {
   });
   const record = name => async input => { calls.push([name, input]); return { ok: true, name }; };
   manager.saveConfig = async source => { calls.push(['saveConfig', source]); return { ok: true }; };
-  manager.validateConfig = record('validateConfig');
+  manager.activateDefaultConfig = record('activateDefaultConfig');
+  manager.validateConfig = async (source, options) => { calls.push(['validateConfig', source, options]); return { ok: true }; };
+  manager.saveSubscriptionContent = async (id, source) => { calls.push(['saveSubscriptionContent', id, source]); return { ok: true }; };
   manager.restoreBackup = record('restoreBackup');
   manager.setSettings = async (input, options) => { calls.push(['setSettings', input, options]); return { ok: true }; };
   manager.startCore = record('startCore');
@@ -230,6 +232,12 @@ test('POST 接口要求 JSON、自定义头并正确分发操作', async t => {
   assert.deepEqual(manager.calls.at(-1), ['subscriptionDetail', 'sub-1']);
   assert.equal((await socketRequest(socket, '/api/proxy/delay-all', { ...POST, body: '{}' })).status, 200);
   assert.equal((await socketRequest(socket, '/api/config/backup/delete', { ...POST, body: JSON.stringify({ id: 'x.yaml' }) })).status, 200);
+  assert.equal((await socketRequest(socket, '/api/config/activate-default', { ...POST, body: '{}' })).status, 200);
+  assert.deepEqual(manager.calls.at(-1), ['activateDefaultConfig', undefined]);
+  assert.equal((await socketRequest(socket, '/api/config/validate', { ...POST, body: JSON.stringify({ source: 'mixed-port: 7890', kind: 'subscription' }) })).status, 200);
+  assert.deepEqual(manager.calls.at(-1), ['validateConfig', 'mixed-port: 7890', { kind: 'subscription' }]);
+  assert.equal((await socketRequest(socket, '/api/subscription/save', { ...POST, body: JSON.stringify({ id: 'sub-1', source: 'mixed-port: 7890' }) })).status, 200);
+  assert.deepEqual(manager.calls.at(-1), ['saveSubscriptionContent', 'sub-1', 'mixed-port: 7890']);
   assert.equal((await socketRequest(socket, '/api/settings/system-proxy', { ...POST, body: JSON.stringify({ enabled: true }) })).status, 200);
   assert.equal((await socketRequest(socket, '/api/settings/tun', { ...POST, body: JSON.stringify({ enabled: true }) })).status, 200);
   assert.equal((await socketRequest(socket, '/api/proxy/provider/refresh', { ...POST, body: JSON.stringify({ name: 'airport' }) })).status, 200);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ConfigService, isPrivateAddress, defaultConfig, validateSubscriptionUrl } from '../src/config-service.mjs';
@@ -40,8 +40,9 @@ test('首次初始化创建私有默认配置', async t => {
   const { root, service } = await fixture(t);
   const config = await service.read();
   assert.equal(config.source, defaultConfig());
-  assert.equal((await stat(path.join(root, 'config/config.yaml'))).mode & 0o777, 0o600);
+  assert.equal((await stat(path.join(root, 'config/default.yaml'))).mode & 0o777, 0o600);
   assert.equal(config.kind, 'default');
+  assert.equal(service.meta.activeKind, 'default');
 });
 
 test('保存配置前备份，恢复备份生效', async t => {
@@ -85,10 +86,53 @@ test('订阅添加、掩码、下载、应用与删除', async t => {
   const applied = await service.applySubscription(added.id);
   assert.equal(applied.kind, 'subscription');
   assert.equal(applied.subscriptionId, added.id);
+  assert.equal((await service.readDefault()).source, defaultConfig(), '切换到订阅不应覆盖默认配置');
+  const editedSub = await service.saveSubscriptionContent(added.id, `${SUBSCRIPTION}# local edit\n`);
+  assert.equal(editedSub.unchanged, false);
+  assert.match(await service.readSubscriptionContent(added.id), /# local edit/);
+  await service.updateSubscription(added.id);
+  assert.doesNotMatch(await service.readSubscriptionContent(added.id), /# local edit/, '更新订阅应覆盖本地修改');
   assert.match((await readFile(path.join(service.root, 'subscriptions', `${added.id}.yaml`), 'utf8')), /MATCH,DIRECT/);
   assert.equal(service.listSubscriptions()[0].applied, true);
+  await assert.rejects(() => service.deleteSubscription(added.id), error => error.status === 409 && /不能删除当前正在使用的订阅/.test(error.message));
+  await service.setActive({ kind: 'default' });
   await service.deleteSubscription(added.id);
   assert.equal(service.listSubscriptions().length, 0);
+});
+
+test('旧版 config/config.yaml 无损迁移到 default.yaml 与同级订阅状态', async t => {
+  // 1) 旧版处于手动编辑状态
+  const rootManual = await mkdtemp(path.join(os.tmpdir(), 'clash-migrate-manual-'));
+  t.after(() => rm(rootManual, { recursive: true, force: true }));
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(path.join(rootManual, 'config'), { recursive: true });
+  await writeFile(path.join(rootManual, 'config/config.yaml'), 'mixed-port: 7895\nmode: global\ntun:\n  enable: true\n', { mode: 0o600 });
+  await writeFile(path.join(rootManual, 'config/meta.json'), JSON.stringify({ kind: 'manual', subscriptionId: '', updatedAt: '2026-01-01T00:00:00Z' }));
+  const manualService = new ConfigService({ root: rootManual, socketPath: path.join(rootManual, 'runtime/c.sock'), secret: 's'.repeat(48) });
+  await manualService.init();
+  assert.equal(manualService.meta.activeKind, 'default');
+  assert.equal(manualService.meta.defaultKind, 'manual');
+  assert.equal(manualService.migratedInfo.ports.mixed, 7895);
+  assert.equal(manualService.migratedInfo.mode, 'global');
+  assert.equal(manualService.migratedInfo.tunEnabled, true);
+  assert.match((await manualService.readDefault()).source, /7895/);
+  await assert.rejects(() => stat(path.join(rootManual, 'config/config.yaml')), { code: 'ENOENT' });
+
+  // 2) 旧版处于订阅启用状态
+  const rootSub = await mkdtemp(path.join(os.tmpdir(), 'clash-migrate-sub-'));
+  t.after(() => rm(rootSub, { recursive: true, force: true }));
+  await mkdir(path.join(rootSub, 'config'), { recursive: true });
+  await mkdir(path.join(rootSub, 'subscriptions'), { recursive: true });
+  await writeFile(path.join(rootSub, 'subscriptions.json'), JSON.stringify({ subscriptions: [{ id: 'sub-legacy', name: '旧订阅', url: 'https://a.example/sub', intervalHours: 24, createdAt: '2026-01-01T00:00:00Z' }] }));
+  await writeFile(path.join(rootSub, 'subscriptions/sub-legacy.yaml'), SUBSCRIPTION, { mode: 0o600 });
+  await writeFile(path.join(rootSub, 'config/config.yaml'), SUBSCRIPTION, { mode: 0o600 });
+  await writeFile(path.join(rootSub, 'config/meta.json'), JSON.stringify({ kind: 'subscription', subscriptionId: 'sub-legacy', updatedAt: '2026-01-01T00:00:00Z' }));
+  const subService = new ConfigService({ root: rootSub, socketPath: path.join(rootSub, 'runtime/c.sock'), secret: 's'.repeat(48) });
+  await subService.init();
+  assert.equal(subService.meta.activeKind, 'subscription');
+  assert.equal(subService.meta.activeSubscriptionId, 'sub-legacy');
+  assert.equal((await subService.readDefault()).source, defaultConfig());
+  assert.equal(subService.listSubscriptions()[0].applied, true);
 });
 
 test('拒绝不合法订阅、内网目标与无效内容', async t => {

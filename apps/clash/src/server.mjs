@@ -153,9 +153,10 @@ export async function serve(manager, { assets, socket, devPort, getCredentialKey
       const user = await gatewayUser(request);
       switch (action) {
         case 'config/save': return json(response, 200, await manager.saveConfig(input.source));
-        case 'config/validate': return json(response, 200, await manager.validateConfig(input.source));
+        case 'config/validate': return json(response, 200, await manager.validateConfig(input.source, { kind: input.kind === 'subscription' ? 'subscription' : 'default' }));
         case 'config/restore': return json(response, 200, await manager.restoreBackup(input.id));
         case 'config/backup/delete': return json(response, 200, await manager.deleteBackup(input.id));
+        case 'config/activate-default': return json(response, 200, await manager.activateDefaultConfig());
         case 'data/save': return json(response, 200, await manager.saveDataSettings(input));
         case 'data/sync-all': return json(response, 200, await manager.syncAllData({ restart: true }));
         case 'data/sync': return json(response, 200, await manager.syncData(String(input.key || ''), { url: String(input.url || '') }));
@@ -178,6 +179,7 @@ export async function serve(manager, { assets, socket, devPort, getCredentialKey
         case 'subscription/delete': return json(response, 200, await manager.deleteSubscription(input.id));
         case 'subscription/update': return json(response, 200, await manager.updateSubscription(input.id));
         case 'subscription/apply': return json(response, 200, await manager.applySubscription(input.id));
+        case 'subscription/save': return json(response, 200, await manager.saveSubscriptionContent(input.id, input.source));
         case 'subscription/preview': return json(response, 200, await manager.previewSubscription(input.id));
         case 'subscription/detail': return json(response, 200, await manager.subscriptionDetail(input.id));
         case 'proxy/select': return json(response, 200, await manager.selectProxy(input.group, input.name));

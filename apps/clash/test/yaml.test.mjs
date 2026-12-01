@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AppError } from '../src/errors.mjs';
-import { configInfo, directProxies, ensureTunDns, injectController, proxyProviders, setTunEnabled, setTopLevel, topLevelValue, validateConfigSource } from '../src/yaml.mjs';
+import { composeRuntimeConfig, configInfo, directProxies, ensureTunDns, hasTopLevel, injectController, proxyProviders, setTunEnabled, setTopLevel, topLevelValue, validateConfigSource } from '../src/yaml.mjs';
 
 const SOURCE = `# my config
 mixed-port: 7890
@@ -150,6 +150,42 @@ test('拒绝空配置、超大配置与无效结构', () => {
   assert.throws(() => validateConfigSource('a'.repeat(2 * 1024 * 1024 + 1)), /超过 2 MiB/);
   assert.throws(() => validateConfigSource('# only comments'), /无法识别配置结构/);
   assert.throws(() => validateConfigSource('{ bad json'), /JSON 配置解析失败/);
+});
+
+test('composeRuntimeConfig 统一叠加 mode 与 TUN 开关并防止订阅绕过', () => {
+  const base = 'mixed-port: 7890\nmode: rule\nproxies: []\nrules:\n  - MATCH,DIRECT\n';
+  const enabled = composeRuntimeConfig(base, {
+    socketPath: '/run/c.sock',
+    secret: 's',
+    logLevel: 'info',
+    mode: 'global',
+    tun: { enabled: true, interfaceName: 'eth0', excludeUid: 1001, dnsServers: ['223.5.5.5'] },
+  });
+  assert.equal(configInfo(enabled).mode, 'global');
+  assert.equal(configInfo(enabled).tunEnabled, true);
+  assert.equal(topLevelValue(enabled, 'interface-name'), 'eth0');
+  assert.match(enabled, /exclude-uid:\n\s+- 1001/);
+  assert.match(enabled, /^dns:$/m);
+
+  // 原配置没有 tun 且应用关闭 TUN 时，不额外追加 tun 块。
+  const cleanOff = composeRuntimeConfig(base, {
+    socketPath: '/run/c.sock',
+    secret: 's',
+    mode: 'direct',
+    tun: { enabled: false },
+  });
+  assert.equal(configInfo(cleanOff).mode, 'direct');
+  assert.equal(hasTopLevel(cleanOff, 'tun'), false);
+
+  // 订阅自带 tun.enable: true 时，应用关闭 TUN 必须强制覆盖为 false。
+  const subWithTun = 'mixed-port: 7890\nmode: rule\ntun:\n  enable: true\n  device: Meta\n';
+  const forcedOff = composeRuntimeConfig(subWithTun, {
+    socketPath: '/run/c.sock',
+    secret: 's',
+    tun: { enabled: false },
+  });
+  assert.equal(configInfo(forcedOff).tunEnabled, false);
+  assert.equal(configInfo(forcedOff).tunDevice, 'Meta');
 });
 
 test('读取配置中直接定义的 proxies 名称', () => {

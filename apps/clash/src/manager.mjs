@@ -18,7 +18,7 @@ import { augmentSubscriptionConfig } from './config-template.mjs';
 import { DATASETS, DATASET_KEYS, MODEL_LABELS, MODEL_URLS, datasetDefaults, normalizeDatasetUrls } from './datasets.mjs';
 import { PreparationProgress } from './progress.mjs';
 import { mirrorGithubUrl, normalizeMirror, unmirrorGithubUrl } from './mirror.mjs';
-import { configInfo, directProxies, ensureTunDns, injectController, proxyProviders, setTunEnabled, topLevelValue } from './yaml.mjs';
+import { composeRuntimeConfig, configInfo, directProxies, proxyProviders, topLevelValue } from './yaml.mjs';
 import { atomicJSON, atomicWrite, ensureDir, hashFile, pathExists, randomSecret, readJSON, removePath, safeId } from './storage.mjs';
 import { TrafficStats, classifyChains } from './traffic-stats.mjs';
 import { PrivilegeBroker, PrivilegeError } from '@fnos/privilege';
@@ -146,7 +146,8 @@ export class ClashManager extends EventEmitter {
     this.logFile = path.join(root, 'logs/manager.log');
     this.state = {
       autoStart: true, autoRestart: true, logLevel: 'info', channel: 'metacubex-stable', controllerSecret: '',
-      mixedPort: 0, httpPort: 0, socksPort: 0, allowLan: null, networkManaged: false, autoSystemProxy: false,
+      mode: 'rule', tunEnabled: false,
+      mixedPort: 7890, httpPort: 0, socksPort: 0, allowLan: false, networkManaged: true, autoSystemProxy: false,
       githubMirror: 'https://ghfast.top/',
       delayIntervalMinutes: 30, delayTestUrl: 'https://www.gstatic.com/generate_204', delayConcurrency: 5, unifiedDelay: true, tcpConcurrent: true,
       userAgentSuffix: DEFAULT_USER_AGENT_SUFFIX,
@@ -273,16 +274,18 @@ export class ClashManager extends EventEmitter {
     await this.logs.init();
 
     this.version = await this.readVersion();
-    this.state = { ...this.state, ...(await readJSON(this.stateFile, {})) };
+    const storedState = await readJSON(this.stateFile, null);
+    this.state = { ...this.state, ...(storedState || {}) };
     this.state.dataUrls = normalizeDatasetUrls(this.state.dataUrls);
     this.state.dataUpdatedAt = this.state.dataUpdatedAt && typeof this.state.dataUpdatedAt === 'object' ? this.state.dataUpdatedAt : {};
     if (!Object.hasOwn(MODEL_URLS, this.state.dataModel)) this.state.dataModel = 'standard';
     if (!normalizeMirror(this.state.githubMirror)) this.state.githubMirror = 'https://ghfast.top/';
     if (!Number.isInteger(this.state.delayIntervalMinutes) || this.state.delayIntervalMinutes < 0 || this.state.delayIntervalMinutes > 1440) this.state.delayIntervalMinutes = 30;
     if (!Number.isInteger(this.state.delayConcurrency) || this.state.delayConcurrency < 1 || this.state.delayConcurrency > 20) this.state.delayConcurrency = 5;
+    let stateChanged = false;
     if (!/^[a-f0-9]{48}$/.test(this.state.controllerSecret || '')) {
       this.state.controllerSecret = randomSecret(24);
-      await this.saveState();
+      stateChanged = true;
     }
     for (const name of await readdir(path.join(this.runtimeDir, 'staging'))) await removePath(path.join(this.runtimeDir, 'staging', name));
     if (typeof this.state.autoSystemProxy !== 'boolean') this.state.autoSystemProxy = false;
@@ -293,25 +296,42 @@ export class ClashManager extends EventEmitter {
 
     this.config = new ConfigService({ root: this.root, socketPath: this.socketPath, secret: this.state.controllerSecret, logLevel: this.state.logLevel, fetcher: (url, options) => this.githubFetcher(url, options), resolver: this.resolver });
     await this.config.init();
-    try {
-      const existingProxy = await this.systemProxyState();
-      if (existingProxy.enabled && this.state.autoSystemProxy !== true) {
-        this.state.autoSystemProxy = true;
-        await this.saveState();
-      }
-    } catch { /* first run or unreadable environment */ }
-    let initialInfo = { ports: {}, allowLan: null };
-    try { initialInfo = (await this.config.read()).info; } catch { /* first run */ }
-    let stateChanged = false;
-    if (this.state.networkManaged !== true) {
-      this.state.mixedPort = initialInfo.ports.mixed || 0;
-      this.state.httpPort = initialInfo.ports.http || 0;
-      this.state.socksPort = initialInfo.ports.socks || 0;
-      this.state.allowLan = initialInfo.allowLan === true;
+    let seedInfo = this.config.migratedInfo;
+    if (!seedInfo) {
+      try { seedInfo = (await this.config.readActive()).info; } catch { seedInfo = null; }
+    }
+    if (storedState?.networkManaged !== true && (this.config.migratedInfo || storedState?.networkManaged === false)) {
+      this.state.mixedPort = seedInfo?.ports?.mixed || 7890;
+      this.state.httpPort = seedInfo?.ports?.http && seedInfo.ports.http !== this.state.mixedPort ? seedInfo.ports.http : 0;
+      this.state.socksPort = seedInfo?.ports?.socks && ![this.state.mixedPort, this.state.httpPort].includes(seedInfo.ports.socks) ? seedInfo.ports.socks : 0;
+      this.state.allowLan = seedInfo?.allowLan === true;
+      this.state.networkManaged = true;
+      stateChanged = true;
+    } else if (this.state.networkManaged !== true) {
+      this.state.mixedPort = this.state.mixedPort > 0 ? this.state.mixedPort : 7890;
+      this.state.httpPort = this.state.httpPort > 0 ? this.state.httpPort : 0;
+      this.state.socksPort = this.state.socksPort > 0 ? this.state.socksPort : 0;
+      this.state.allowLan = this.state.allowLan === true;
+      this.state.networkManaged = true;
+      stateChanged = true;
+    }
+    if (typeof storedState?.tunEnabled !== 'boolean') {
+      this.state.tunEnabled = seedInfo?.tunEnabled === true;
+      stateChanged = true;
+    }
+    if (!['rule', 'global', 'direct'].includes(storedState?.mode)) {
+      this.state.mode = ['rule', 'global', 'direct'].includes(seedInfo?.mode) ? seedInfo.mode : 'rule';
       stateChanged = true;
     }
     if (this.state.httpPort === this.state.mixedPort) this.state.httpPort = 0;
     if (this.state.socksPort === this.state.mixedPort || this.state.socksPort === this.state.httpPort) this.state.socksPort = 0;
+    try {
+      const existingProxy = await this.systemProxyState();
+      if (existingProxy.enabled && this.state.autoSystemProxy !== true) {
+        this.state.autoSystemProxy = true;
+        stateChanged = true;
+      }
+    } catch { /* first run or unreadable environment */ }
     if (stateChanged) await this.saveState();
 
     await this.loadActive();
@@ -605,11 +625,10 @@ export class ClashManager extends EventEmitter {
     this.preparation.step('core', '正在校验内核文件、摘要与架构');
     const entry = await this.requireActiveEntry();
     const validated = await this.validateCore(entry);
-    const sourceInfo = (await this.config.read()).info;
-    if (this.state.networkManaged !== true) await this.adoptNetworkSettings(sourceInfo);
-    const info = this.effectiveInfo(sourceInfo);
+    const active = await this.config.readActive();
+    const info = this.effectiveInfo(active.info);
     await this.assertPortsFree(info);
-    await this.config.writeRuntime(this.runtimeConfigPath, { logLevel: this.state.logLevel, network: this.networkSettings(), health: this.healthSettings() });
+    await this.config.writeRuntime(this.runtimeConfigPath, await this.runtimeOptions(), active.source);
     await this.applyCoreCapabilities(entry.path, { password, user });
     await this.testConfig(entry);
     await removePath(this.socketPath).catch(() => {});
@@ -901,8 +920,8 @@ export class ClashManager extends EventEmitter {
   async systemProxyState() {
     let content = '';
     try { content = await readFile(this.systemEnvironmentFile, 'utf8'); } catch { content = ''; }
-    let port = 0;
-    try { const config = await this.config.read(); port = config.info.ports.mixed || config.info.ports.http || 0; } catch { port = 0; }
+    const ports = this.networkSettings().ports;
+    const port = ports.mixed || ports.http || 0;
     const lines = content.split(/\r?\n/).filter(line => /^(?:http_proxy|https_proxy|all_proxy)\s*=/i.test(line));
     for (const line of lines.reverse()) {
       const match = /^(?:[^=]+)=\s*["']?(?:https?:\/\/)?(?:127\.0\.0\.1|localhost):(\d+)/i.exec(line);
@@ -998,9 +1017,9 @@ export class ClashManager extends EventEmitter {
   }
 
   async tunStatus() {
-    let info = { tunEnabled: false, tunDevice: '' };
-    try { info = (await this.config.read()).info; } catch { /* config may not exist yet */ }
-    const configured = info.tunEnabled === true;
+    let info = { tunDevice: '' };
+    try { info = (await this.config.readActive()).info; } catch { /* config may not exist yet */ }
+    const configured = this.state.tunEnabled === true;
     let interfaces = [];
     try { interfaces = await readdir('/sys/class/net'); } catch { interfaces = []; }
     const candidates = [...new Set([info.tunDevice, 'Meta', ...interfaces.filter(name => /^tun\d+$/i.test(name))])].filter(Boolean);
@@ -1027,8 +1046,8 @@ export class ClashManager extends EventEmitter {
   }
 
   async applySystemProxy(enabled, { password = '', user = '' } = {}) {
-    const config = await this.config.read();
-    const port = config.info.ports.mixed || config.info.ports.http;
+    const ports = this.networkSettings().ports;
+    const port = ports.mixed || ports.http || 0;
     if (enabled && !port) fail('配置中未设置 mixed-port 或 port，无法设置系统代理');
     let helper = path.join(this.privilegedHelperDir, 'system-proxy');
     if (!(await pathExists(helper)) && password) await this.initializeServiceMode({ password, user });
@@ -1079,13 +1098,13 @@ export class ClashManager extends EventEmitter {
   async setTun(enabled, { password = '', user = '' } = {}) {
     if (this.closed) fail('管理服务正在停止', 503);
     const turnOn = enabled === true;
-    if (this.coreState !== 'running') {
-      const source = await this.config.source();
-      const interfaceName = turnOn ? await this.detectUplinkInterface() : '';
-      const excludeUid = turnOn && typeof process.getuid === 'function' ? process.getuid() : null;
-      let next = setTunEnabled(source, turnOn, { interfaceName, excludeUid });
-      if (turnOn) next = ensureTunDns(next, { nameservers: await this.systemDnsServers() });
-      if (next !== source) await this.exclusive(() => this.applyConfig(next, { kind: 'manual', password, user }));
+    const previousTun = this.state.tunEnabled === true;
+    if (this.coreState !== 'running' && this.coreState !== 'starting') {
+      if (previousTun !== turnOn) {
+        this.state.tunEnabled = turnOn;
+        await this.saveState();
+      }
+      this.log('info', turnOn ? '已开启增强模式（TUN），启动 Core 后生效' : '已关闭增强模式（TUN）');
       return this.status();
     }
     if (turnOn && !(await this.serviceHelperReady())) {
@@ -1093,14 +1112,25 @@ export class ClashManager extends EventEmitter {
       await this.initializeServiceMode({ password, user });
     }
     const before = await this.tunStatus();
-    const source = await this.config.source();
-    const interfaceName = turnOn ? await this.detectUplinkInterface() : '';
-    const excludeUid = turnOn && typeof process.getuid === 'function' ? process.getuid() : null;
-    let next = setTunEnabled(source, turnOn, { interfaceName, excludeUid });
-    if (turnOn) next = ensureTunDns(next, { nameservers: await this.systemDnsServers() });
-    if (turnOn && next === source && before.active) return this.status();
-    if (!turnOn && next === source && !before.configured) return this.status();
-    const status = await this.exclusive(() => this.applyConfig(next, { kind: 'manual', password, user }));
+    if (turnOn && previousTun && before.active) return this.status();
+    if (!turnOn && !previousTun && !before.configured) return this.status();
+
+    this.state.tunEnabled = turnOn;
+    await this.saveState();
+    try {
+      await this.exclusive(() => this.withPreparation(turnOn ? '开启增强模式' : '关闭增强模式', APPLY_STEPS, async () => {
+        this.assertNoJob();
+        const active = await this.config.readActive();
+        await this.validateConfig(active.source);
+        await this.stopInternal();
+        await this.startInternal({ password, user });
+      }));
+    } catch (error) {
+      this.state.tunEnabled = previousTun;
+      await this.saveState();
+      await this.exclusive(() => this.startInternal()).catch(() => {});
+      fail(`切换增强模式失败，已恢复原状态：${error.message}`);
+    }
     if (turnOn) {
       let after = await this.tunStatus();
       for (let attempt = 0; attempt < 10 && !after.active; attempt += 1) {
@@ -1109,30 +1139,62 @@ export class ClashManager extends EventEmitter {
       }
       if (!after.active) {
         let rollbackError = '';
-        if (next !== source) {
-          try { await this.exclusive(() => this.applyConfig(source, { kind: 'manual' })); }
-          catch (error) { rollbackError = error.message; }
-        }
-        const suffix = rollbackError ? `；恢复原配置也失败：${rollbackError}` : '；已恢复原配置和开关状态';
+        this.state.tunEnabled = previousTun;
+        await this.saveState();
+        try {
+          await this.exclusive(async () => {
+            await this.stopInternal();
+            await this.startInternal();
+          });
+        } catch (error) { rollbackError = error.message; }
+        const suffix = rollbackError ? `；恢复原设置也失败：${rollbackError}` : '；已恢复原开关状态';
         const message = `增强模式未生效：${after.message || '未发现 TUN 网卡'}${suffix}`;
         this.log('error', message);
         fail(message, 500);
       }
     }
     this.log('info', turnOn ? '已开启增强模式（TUN）' : '已关闭增强模式（TUN）');
-    return status;
+    return this.status();
+  }
+
+  managedKeysFor(info = {}) {
+    const alwaysManaged = [
+      'external-controller-unix', 'secret', 'log-level',
+      'mixed-port', 'port', 'socks-port', 'allow-lan',
+      'unified-delay', 'tcp-concurrent', 'mode', 'tun',
+    ];
+    const strippedExtras = ['external-controller', 'external-controller-tls', 'external-controller-pipe', 'external-ui', 'external-ui-url', 'external-ui-name'];
+    const keys = Array.isArray(info?.keys) ? info.keys : [];
+    return [...alwaysManaged, ...strippedExtras.filter(key => keys.includes(key))];
   }
 
   async configSummary() {
     try {
-      const config = await this.config.read();
-      const managed = ['external-controller', 'external-controller-tls', 'external-controller-pipe', 'external-controller-unix', 'external-ui', 'external-ui-url', 'external-ui-name', 'secret', 'log-level', 'mixed-port', 'port', 'socks-port', 'allow-lan'];
+      const active = await this.config.readActive();
+      const def = await this.config.readDefault();
       return {
-        updatedAt: config.updatedAt, kind: config.kind, subscriptionId: config.subscriptionId, size: config.size, info: this.effectiveInfo(config.info),
-        managedKeys: managed.filter(key => config.info.keys.includes(key) || ['mixed-port', 'port', 'socks-port', 'allow-lan'].includes(key)),
+        activeKind: active.kind,
+        activeSubscriptionId: active.subscriptionId,
+        activeName: active.name,
+        defaultKind: def.kind,
+        defaultUpdatedAt: def.updatedAt,
+        defaultSize: def.size,
+        updatedAt: active.updatedAt,
+        kind: active.kind === 'subscription' ? 'subscription' : def.kind,
+        subscriptionId: active.subscriptionId,
+        size: active.size,
+        info: this.effectiveInfo(active.info),
+        managedKeys: this.managedKeysFor(active.info),
       };
     } catch (error) {
-      return { updatedAt: '', kind: 'error', subscriptionId: '', size: 0, info: { ports: {}, mode: '', allowLan: null, logLevel: '', keys: [] }, error: error.message };
+      return {
+        activeKind: 'default', activeSubscriptionId: '', activeName: '默认配置',
+        defaultKind: 'error', defaultUpdatedAt: '', defaultSize: 0,
+        updatedAt: '', kind: 'error', subscriptionId: '', size: 0,
+        info: { ports: {}, mode: this.state.mode, allowLan: this.state.allowLan === true, logLevel: this.state.logLevel, keys: [], tunEnabled: this.state.tunEnabled === true },
+        managedKeys: [],
+        error: error.message,
+      };
     }
   }
 
@@ -1140,24 +1202,43 @@ export class ClashManager extends EventEmitter {
     return { state: this.coreState, running: this.coreState === 'running', pid: this.core?.pid || 0, version: this.coreVersion, startedAt: this.startedAt };
   }
 
-  async adoptNetworkSettings(info) {
-    this.state.mixedPort = info.ports?.mixed || 7890;
-    this.state.httpPort = info.ports?.http && info.ports.http !== this.state.mixedPort ? info.ports.http : 0;
-    this.state.socksPort = info.ports?.socks && ![this.state.mixedPort, this.state.httpPort].includes(info.ports.socks) ? info.ports.socks : 0;
-    this.state.allowLan = info.allowLan === true;
-    await this.saveState();
+  async runtimeOptions({ forPreview = false, tunEnabled = this.state.tunEnabled === true } = {}) {
+    const tun = tunEnabled
+      ? {
+          enabled: true,
+          interfaceName: await this.detectUplinkInterface(),
+          excludeUid: typeof process.getuid === 'function' ? process.getuid() : null,
+          dnsServers: await this.systemDnsServers(),
+        }
+      : { enabled: false };
+    return {
+      secret: forPreview ? '***' : this.state.controllerSecret,
+      logLevel: this.state.logLevel,
+      network: this.networkSettings(),
+      health: this.healthSettings(),
+      mode: this.state.mode || 'rule',
+      tun,
+    };
   }
 
   networkSettings() {
     return { ports: { mixed: this.state.mixedPort > 0 ? this.state.mixedPort : 7890, http: this.state.httpPort || 0, socks: this.state.socksPort || 0 }, allowLan: this.state.allowLan === true };
   }
 
-  effectiveInfo(info) {
+  effectiveInfo(info = {}) {
     const ports = { ...(info.ports || {}) };
     ports.mixed = this.state.mixedPort > 0 ? this.state.mixedPort : (ports.mixed || 7890);
     if (this.state.httpPort > 0) ports.http = this.state.httpPort; else delete ports.http;
     if (this.state.socksPort > 0) ports.socks = this.state.socksPort; else delete ports.socks;
-    return { ...info, ports, allowLan: this.state.allowLan === true };
+    return {
+      ...info,
+      ports,
+      allowLan: this.state.allowLan === true,
+      logLevel: this.state.logLevel,
+      mode: this.state.mode || 'rule',
+      tunEnabled: this.state.tunEnabled === true,
+      tunDevice: info.tunDevice || 'Meta',
+    };
   }
 
   async status() {
@@ -1403,7 +1484,7 @@ export class ClashManager extends EventEmitter {
     const previousPrevious = this.previousId;
     try {
       if (wasRunning) await this.stopInternal();
-      await this.config.writeRuntime(this.runtimeConfigPath, { logLevel: this.state.logLevel, network: this.networkSettings(), health: this.healthSettings() });
+      await this.config.writeRuntime(this.runtimeConfigPath, await this.runtimeOptions());
       await this.testConfig(target);
       this.activeId = id;
       this.previousId = previousActive;
@@ -1467,10 +1548,10 @@ export class ClashManager extends EventEmitter {
     let providerData = null;
     try { providerData = await client.request({ path: '/providers/proxies', timeout: 3000 }); } catch { providerData = null; }
     const remoteProviders = providerData?.providers || {};
-    const config = await this.config.read();
-    const directNames = directProxies(config.source);
+    const active = await this.config.readActive();
+    const directNames = directProxies(active.source);
     const localProxies = directNames.filter(name => proxies[name] && !groupNames.has(name));
-    const definitions = proxyProviders(config.source);
+    const definitions = proxyProviders(active.source);
     const providers = definitions.map(definition => {
       const remote = remoteProviders[definition.name] || {};
       const names = [];
@@ -1514,7 +1595,7 @@ export class ClashManager extends EventEmitter {
       if (values.length) proxies[group.name].delay = Math.min(...values);
     }
     return {
-      mode: this.runtimeMode || config.info.mode || 'rule',
+      mode: this.runtimeMode || this.state.mode || 'rule',
       groups,
       proxies,
       providers,
@@ -1524,8 +1605,8 @@ export class ClashManager extends EventEmitter {
 
   async refreshProvider(name) {
     if (typeof name !== 'string' || !name) fail('代理提供商名称无效');
-    const config = await this.config.read();
-    const definition = proxyProviders(config.source).find(item => item.name === name);
+    const active = await this.config.readActive();
+    const definition = proxyProviders(active.source).find(item => item.name === name);
     if (!definition) fail('配置中未找到该代理提供商', 404);
     const client = this.requireController();
     try { await client.updateProxyProvider(name); }
@@ -1599,7 +1680,8 @@ export class ClashManager extends EventEmitter {
       if (current && typeof current.mode === 'string' && current.mode !== mode) fail(`Core 未接受模式切换（当前 ${current.mode}）`);
       this.runtimeMode = mode;
     }
-    await this.config.setMode(mode);
+    this.state.mode = mode;
+    await this.saveState();
     this.log('info', `代理模式已切换为 ${mode}`);
     return { mode };
   }
@@ -1696,70 +1778,105 @@ export class ClashManager extends EventEmitter {
   }
 
   async applyConfig(source, options = {}) {
-    return this.withPreparation('应用配置', APPLY_STEPS, () => this.applyConfigInternal(source, options));
+    return this.withPreparation('保存默认配置', APPLY_STEPS, () => this.applyConfigInternal(source, options));
   }
 
-  async applyConfigInternal(source, { kind = 'manual', subscriptionId = '', password = '', user = '' } = {}) {
-    const current = await this.config.read();
+  async applyConfigInternal(source, { kind = 'manual', password = '', user = '' } = {}) {
+    const current = await this.config.readDefault();
+    const isDefaultActive = this.config.meta.activeKind === 'default';
     if (source === current.source) {
-      this.log('info', '配置无变化，未保存');
+      this.log('info', '默认配置无变化，未保存');
       const status = await this.status();
       status.configSaved = false;
+      status.appliedToRuntime = false;
       return status;
     }
     // Validate before touching the stored configuration so a failed save leaves no backup.
     await this.validateConfig(source);
     const wasRunning = this.coreState === 'running' || this.coreState === 'starting';
-    this.preparation.step('save', '正在保存配置并创建备份');
-    const saved = await this.config.save(source, { kind, subscriptionId });
-    if (this.state.networkManaged !== true) await this.adoptNetworkSettings(saved.info);
-    try {
-      if (wasRunning) {
-        await this.stopInternal();
-        await this.startInternal({ password, user });
-      } else {
-        this.preparation.step('launch', '正在写入运行配置并校验');
-        await this.config.writeRuntime(this.runtimeConfigPath, { logLevel: this.state.logLevel, network: this.networkSettings(), health: this.healthSettings() });
-        const entry = await this.requireActiveEntry();
-        await this.applyCoreCapabilities(entry.path, { password, user });
-        await this.testConfig(entry);
+    this.preparation.step('save', '正在保存默认配置并创建备份');
+    const saved = await this.config.saveDefault(source, { kind });
+    if (isDefaultActive) {
+      try {
+        if (wasRunning) {
+          await this.stopInternal();
+          await this.startInternal({ password, user });
+        } else {
+          this.preparation.step('launch', '正在写入运行配置并校验');
+          await this.config.writeRuntime(this.runtimeConfigPath, await this.runtimeOptions(), source);
+          const entry = await this.requireActiveEntry();
+          await this.applyCoreCapabilities(entry.path, { password, user });
+          await this.testConfig(entry);
+        }
+      } catch (error) {
+        await this.config.rollbackDefault(saved);
+        if (wasRunning) {
+          await this.startInternal().catch(restartError => {
+            this.lastError = restartError.message;
+            this.log('error', `恢复原配置后重启 Core 失败：${restartError.message}`);
+          });
+        }
+        fail(`配置应用失败，已恢复原默认配置：${error.message}`);
       }
-    } catch (error) {
-      await this.config.rollback(saved);
-      if (wasRunning) {
-        await this.startInternal().catch(restartError => {
-          this.lastError = restartError.message;
-          this.log('error', `恢复原配置后重启 Core 失败：${restartError.message}`);
-        });
-      }
-      fail(`配置应用失败，已恢复原配置：${error.message}`);
     }
-    this.log('info', kind === 'subscription' ? '订阅配置已应用' : '配置已保存并应用');
+    this.log('info', isDefaultActive ? '默认配置已保存并应用' : '默认配置已保存（当前仍使用订阅配置）');
     const status = await this.status();
     status.configSaved = true;
+    status.appliedToRuntime = isDefaultActive;
     return status;
   }
 
   async readConfig() {
-    const config = await this.config.read();
+    const def = await this.config.readDefault();
+    const active = await this.config.readActive();
+    const previewOptions = await this.runtimeOptions({ forPreview: true });
+    const runtimeSource = composeRuntimeConfig(active.source, { socketPath: this.socketPath, ...previewOptions });
+    const runtimeInfo = this.effectiveInfo(active.info);
     return {
-      source: config.source, info: config.info, updatedAt: config.updatedAt, kind: config.kind, subscriptionId: config.subscriptionId, size: config.size,
-      managedKeys: ['external-controller', 'external-controller-tls', 'external-controller-pipe', 'external-controller-unix', 'external-ui', 'external-ui-url', 'external-ui-name', 'secret', 'log-level', 'mixed-port', 'port', 'socks-port', 'allow-lan'].filter(key => config.info.keys.includes(key) || ['mixed-port', 'port', 'socks-port', 'allow-lan'].includes(key)),
+      source: def.source,
+      info: runtimeInfo,
+      updatedAt: active.updatedAt,
+      kind: active.kind === 'subscription' ? 'subscription' : def.kind,
+      subscriptionId: active.subscriptionId,
+      size: active.size,
+      managedKeys: this.managedKeysFor(active.info),
+      active: {
+        kind: active.kind,
+        subscriptionId: active.subscriptionId,
+        name: active.name,
+        updatedAt: active.updatedAt,
+        size: active.size,
+        augmented: active.augmented,
+      },
+      defaultConfig: {
+        source: def.source,
+        info: def.info,
+        kind: def.kind,
+        updatedAt: def.updatedAt,
+        size: def.size,
+      },
+      runtime: {
+        source: redact(runtimeSource, [this.state.controllerSecret]),
+        info: runtimeInfo,
+        size: Buffer.byteLength(runtimeSource),
+      },
     };
   }
 
-  async validateConfig(source) {
+  async validateConfig(source, { kind = 'default' } = {}) {
     return this.withPreparation('校验配置', VALIDATE_STEPS, async () => {
       await this.ensureGeodata();
       await this.ensureCoreData();
       const runtimePath = path.join(this.runtimeDir, 'validate.yaml');
       try {
-        const content = injectController(source, { socketPath: this.socketPath, secret: this.state.controllerSecret, logLevel: this.state.logLevel, network: this.networkSettings() });
+        const candidate = kind === 'subscription' ? augmentSubscriptionConfig(source).source : source;
+        const options = await this.runtimeOptions();
+        const content = composeRuntimeConfig(candidate, { socketPath: this.socketPath, ...options });
         await atomicWrite(runtimePath, content, 0o600);
         const entry = await this.requireActiveEntry();
         this.preparation.step('verify', '正在使用 mihomo -t 校验配置');
         await this.run(entry.path, ['-t', '-d', this.runtimeDir, '-f', runtimePath], { timeout: 25000 });
-        return { ok: true, info: this.effectiveInfo(configInfo(source)) };
+        return { ok: true, info: this.effectiveInfo(configInfo(candidate)) };
       } catch (error) {
         if (error instanceof AppError) throw error;
         fail(`配置校验失败：${redact(error.message, [this.state.controllerSecret]).split('\n').slice(-4).join(' ').slice(0, 600)}`);
@@ -1801,28 +1918,71 @@ export class ClashManager extends EventEmitter {
   async restoreBackup(id) { return this.exclusive(() => { this.assertNoJob(); return this.restoreBackupInternal(id); }); }
 
   async restoreBackupInternal(id) {
-    return this.withPreparation('恢复配置备份', [
+    return this.withPreparation('恢复默认配置备份', [
       { key: 'data', label: '准备外部数据' },
       { key: 'verify', label: '校验配置' },
       { key: 'launch', label: '恢复配置' },
     ], async () => {
       const restored = await this.config.restoreBackup(id);
-      const wasRunning = this.coreState === 'running';
-      try {
-        if (wasRunning) { await this.stopInternal(); await this.startInternal(); }
-        else {
-          this.preparation.step('launch', '正在校验恢复后的配置');
-          await this.config.writeRuntime(this.runtimeConfigPath, { logLevel: this.state.logLevel, network: this.networkSettings(), health: this.healthSettings() });
-          const entry = await this.requireActiveEntry();
-          await this.testConfig(entry);
+      const isDefaultActive = this.config.meta.activeKind === 'default';
+      if (isDefaultActive) {
+        const wasRunning = this.coreState === 'running' || this.coreState === 'starting';
+        try {
+          if (wasRunning) { await this.stopInternal(); await this.startInternal(); }
+          else {
+            this.preparation.step('launch', '正在校验恢复后的配置');
+            await this.config.writeRuntime(this.runtimeConfigPath, await this.runtimeOptions(), restored.source);
+            const entry = await this.requireActiveEntry();
+            await this.testConfig(entry);
+          }
+        } catch (error) {
+          await this.config.rollbackDefault(restored);
+          if (wasRunning) await this.startInternal().catch(() => {});
+          fail(`恢复备份失败：${error.message}`);
         }
-      } catch (error) {
-        await this.config.rollback(restored);
-        if (wasRunning) await this.startInternal().catch(() => {});
-        fail(`恢复备份失败：${error.message}`);
       }
-      this.log('info', '已从备份恢复配置');
-      return this.status();
+      this.log('info', isDefaultActive ? '已从备份恢复默认配置并应用' : '已从备份恢复默认配置（当前仍使用订阅配置）');
+      const status = await this.status();
+      status.appliedToRuntime = isDefaultActive;
+      return status;
+    });
+  }
+
+  async activateDefaultConfig() {
+    if (this.config.meta.activeKind === 'default') {
+      const status = await this.status();
+      status.switched = false;
+      return status;
+    }
+    return this.exclusive(() => {
+      this.assertNoJob();
+      return this.withPreparation('切换到默认配置', APPLY_STEPS, async () => {
+        const def = await this.config.readDefault();
+        await this.validateConfig(def.source);
+        const wasRunning = this.coreState === 'running' || this.coreState === 'starting';
+        this.preparation.step('save', '正在切换当前配置源');
+        const { previousMeta } = await this.config.setActive({ kind: 'default' });
+        try {
+          if (wasRunning) {
+            await this.stopInternal();
+            await this.startInternal();
+          } else {
+            this.preparation.step('launch', '正在写入运行配置并校验');
+            await this.config.writeRuntime(this.runtimeConfigPath, await this.runtimeOptions(), def.source);
+            const entry = await this.requireActiveEntry();
+            await this.applyCoreCapabilities(entry.path);
+            await this.testConfig(entry);
+          }
+        } catch (error) {
+          await this.config.rollbackActive(previousMeta);
+          if (wasRunning) await this.startInternal().catch(() => {});
+          fail(`切换到默认配置失败，已恢复原配置源：${error.message}`);
+        }
+        this.log('info', '已切换到默认配置');
+        const status = await this.status();
+        status.switched = true;
+        return status;
+      });
     });
   }
 
@@ -1840,24 +2000,153 @@ export class ClashManager extends EventEmitter {
     return result;
   }
 
-  async updateSubscription(id) {
-    this.log('info', '正在更新订阅');
-    const result = await this.config.updateSubscription(id);
-    this.log('info', `订阅 ${result.name} 已更新`);
-    return result;
+  async updateSubscription(id, { fromSchedule = false } = {}) {
+    const item = this.config.findSubscription(id);
+    const isActive = this.config.meta.activeKind === 'subscription' && this.config.meta.activeSubscriptionId === item.id;
+    if (!isActive) {
+      this.log('info', `正在更新订阅 ${item.name}`);
+      const result = await this.config.updateSubscription(id);
+      this.log('info', `订阅 ${result.name} 已更新`);
+      return { ...result, reapplied: false };
+    }
+    if (fromSchedule && this.job.state === 'running') {
+      this.log('warning', `已有 Core 操作进行中，跳过本次定时更新订阅 ${item.name}`);
+      return { ...this.config.subscriptionView(item), reapplied: false, skipped: true };
+    }
+    this.log('info', `正在更新当前订阅 ${item.name}`);
+    const { downloaded, previousText } = await this.config.downloadSubscription(id);
+    if (downloaded.text === previousText) {
+      const committed = await this.config.commitSubscription(id, downloaded);
+      this.log('info', `订阅 ${item.name} 内容无变化`);
+      return { ...committed, reapplied: false, unchanged: true };
+    }
+    const previousSnapshot = { ...item };
+    return this.exclusive(() => {
+      this.assertNoJob();
+      return this.withPreparation('更新并应用订阅', APPLY_STEPS, async () => {
+        const augmented = augmentSubscriptionConfig(downloaded.text);
+        try {
+          await this.validateConfig(augmented.source);
+        } catch (error) {
+          await this.config.recordSubscriptionError(id, error.message);
+          this.log('error', `订阅 ${item.name} 更新后校验失败，已保留原配置：${error.message}`);
+          throw error;
+        }
+        this.preparation.step('save', '正在更新订阅缓存');
+        const committed = await this.config.commitSubscription(id, downloaded);
+        const wasRunning = this.coreState === 'running' || this.coreState === 'starting';
+        try {
+          if (wasRunning) {
+            await this.stopInternal();
+            await this.startInternal();
+          } else {
+            this.preparation.step('launch', '正在写入运行配置并校验');
+            await this.config.writeRuntime(this.runtimeConfigPath, await this.runtimeOptions(), augmented.source);
+            const entry = await this.requireActiveEntry();
+            await this.applyCoreCapabilities(entry.path);
+            await this.testConfig(entry);
+          }
+        } catch (error) {
+          await this.config.restoreSubscriptionRaw(id, previousText, previousSnapshot);
+          await this.config.recordSubscriptionError(id, error.message);
+          if (wasRunning) {
+            await this.startInternal().catch(restartError => {
+              this.lastError = restartError.message;
+              this.log('error', `恢复原订阅后重启 Core 失败：${restartError.message}`);
+            });
+          }
+          fail(`订阅更新应用失败，已保留原订阅配置：${error.message}`);
+        }
+        this.log('info', `订阅 ${item.name} 已更新并自动重新应用`);
+        return { ...committed, reapplied: true, augmented: augmented.added };
+      });
+    });
   }
 
   async applySubscription(id) {
     const item = this.config.findSubscription(id);
-    const source = await this.config.readSubscriptionContent(id);
-    const augmented = augmentSubscriptionConfig(source);
+    const raw = await this.config.readSubscriptionContent(id);
+    const augmented = augmentSubscriptionConfig(raw);
     if (augmented.added.length) this.log('info', `订阅缺少 ${augmented.added.join('、')}，已自动补充基础分组与规则`);
-    const status = await this.exclusive(() => { this.assertNoJob(); return this.applyConfig(augmented.source, { kind: 'subscription', subscriptionId: item.id }); });
-    status.augmented = augmented.added;
-    return status;
+    return this.exclusive(() => {
+      this.assertNoJob();
+      return this.withPreparation('切换订阅配置', APPLY_STEPS, async () => {
+        await this.validateConfig(augmented.source);
+        const wasRunning = this.coreState === 'running' || this.coreState === 'starting';
+        this.preparation.step('save', '正在切换当前配置源');
+        const { previousMeta } = await this.config.setActive({ kind: 'subscription', subscriptionId: item.id });
+        try {
+          if (wasRunning) {
+            await this.stopInternal();
+            await this.startInternal();
+          } else {
+            this.preparation.step('launch', '正在写入运行配置并校验');
+            await this.config.writeRuntime(this.runtimeConfigPath, await this.runtimeOptions(), augmented.source);
+            const entry = await this.requireActiveEntry();
+            await this.applyCoreCapabilities(entry.path);
+            await this.testConfig(entry);
+          }
+        } catch (error) {
+          await this.config.rollbackActive(previousMeta);
+          if (wasRunning) await this.startInternal().catch(() => {});
+          fail(`订阅应用失败，已恢复原配置源：${error.message}`);
+        }
+        this.log('info', `订阅配置 ${item.name} 已应用`);
+        const status = await this.status();
+        status.augmented = augmented.added;
+        return status;
+      });
+    });
   }
 
   async previewSubscription(id) { return this.config.previewSubscription(id); }
+
+  async saveSubscriptionContent(id, source) {
+    const item = this.config.findSubscription(id);
+    let current = '';
+    try { current = await this.config.readSubscriptionContent(id); } catch { current = ''; }
+    if (source === current) {
+      const status = await this.status();
+      status.configSaved = false;
+      status.appliedToRuntime = false;
+      return status;
+    }
+    const isActive = this.config.meta.activeKind === 'subscription' && this.config.meta.activeSubscriptionId === item.id;
+    return this.exclusive(() => {
+      this.assertNoJob();
+      return this.withPreparation('保存订阅配置', APPLY_STEPS, async () => {
+        const augmented = augmentSubscriptionConfig(source);
+        await this.validateConfig(augmented.source);
+        this.preparation.step('save', '正在保存订阅配置');
+        const saved = await this.config.saveSubscriptionContent(item.id, source);
+        if (isActive) {
+          const wasRunning = this.coreState === 'running' || this.coreState === 'starting';
+          try {
+            if (wasRunning) {
+              await this.stopInternal();
+              await this.startInternal();
+            } else {
+              this.preparation.step('launch', '正在写入运行配置并校验');
+              await this.config.writeRuntime(this.runtimeConfigPath, await this.runtimeOptions(), augmented.source);
+              const entry = await this.requireActiveEntry();
+              await this.applyCoreCapabilities(entry.path);
+              await this.testConfig(entry);
+            }
+          } catch (error) {
+            await this.config.restoreSubscriptionRaw(item.id, saved.previousText, saved.previousSnapshot);
+            if (wasRunning) await this.startInternal().catch(() => {});
+            fail(`保存订阅配置失败，已恢复原订阅内容：${error.message}`);
+          }
+        }
+        this.log('info', isActive ? `订阅 ${item.name} 已保存并应用` : `订阅 ${item.name} 已保存本地修改`);
+        const status = await this.status();
+        status.configSaved = true;
+        status.appliedToRuntime = isActive;
+        status.augmented = augmented.added;
+        return status;
+      });
+    });
+  }
 
   async subscriptionDetail(id) { return this.config.subscriptionDetail(id); }
 
@@ -2096,9 +2385,9 @@ export class ClashManager extends EventEmitter {
   }
 
   async diagnostics() {
-    const config = await this.config.read();
-    const info = this.effectiveInfo(config.info);
-    const source = config.source;
+    const active = await this.config.readActive();
+    const info = this.effectiveInfo(active.info);
+    const source = active.source;
     const addresses = [];
     for (const [name, list] of Object.entries(networkInterfaces())) {
       for (const item of list || []) if (item.family === 'IPv4' && !item.internal) addresses.push({ iface: name, address: item.address });
@@ -2232,8 +2521,9 @@ export class ClashManager extends EventEmitter {
         const last = Date.parse(item.updatedAt || item.attemptedAt || item.createdAt || 0);
         if (Number.isFinite(last) && this.now() - last < item.intervalHours * 3600000) continue;
         try {
-          await this.config.updateSubscription(item.id);
-          this.log('info', `定时更新订阅 ${item.name} 完成`);
+          const result = await this.updateSubscription(item.id, { fromSchedule: true });
+          if (result.reapplied) this.log('info', `定时更新订阅 ${item.name} 完成并已自动重新应用`);
+          else if (!result.skipped) this.log('info', `定时更新订阅 ${item.name} 完成`);
         } catch (error) {
           this.log('warning', `定时更新订阅 ${item.name} 失败：${error.message}`);
         }

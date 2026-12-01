@@ -364,6 +364,12 @@ export function setTunEnabled(source, enabled, { interfaceName = '', excludeUid 
   return interfaceName ? setTopLevel(result, 'interface-name', interfaceName) : result;
 }
 
+/** True when a top-level key exists in JSON or YAML (even if its value is empty). */
+export function hasTopLevel(source, key) {
+  if (looksJSON(source)) return Object.hasOwn(parseJSONSource(source), key);
+  return splitTopLevel(source).entries.some(item => item.key === key);
+}
+
 /** True when a top-level mapping/list key exists and is not empty or comment-only. */
 export function hasConfigSectionValue(source, key) {
   if (looksJSON(source)) {
@@ -404,10 +410,17 @@ export function setTopLevel(source, key, value) {
   return `${lines.join('\n').replace(/\s+$/, '')}\n${key}: ${scalar(value)}\n`;
 }
 
-/** Remove controller/secret keys owned by the app and append the managed block. */
-export function injectController(source, { socketPath, secret, logLevel = 'info', network = null, health = null }) {
+/** Compose the final runtime configuration by stripping blocked keys and overlaying app-managed settings. */
+export function composeRuntimeConfig(source, { socketPath, secret, logLevel = 'info', network = null, health = null, mode = '', tun = null } = {}) {
   if (!socketPath) fail('缺少 Controller Socket 路径');
-  const blocked = [...BLOCKED, ...(network ? MANAGED_NETWORK : []), ...(health ? ['unified-delay', 'tcp-concurrent'] : [])];
+  const validMode = ['rule', 'global', 'direct'].includes(mode) ? mode : '';
+  const blocked = [
+    ...BLOCKED,
+    ...(network ? MANAGED_NETWORK : []),
+    ...(health ? ['unified-delay', 'tcp-concurrent'] : []),
+    ...(validMode ? ['mode'] : []),
+  ];
+  let composed;
   if (looksJSON(source)) {
     const object = parseJSONSource(source);
     for (const key of blocked) delete object[key];
@@ -424,28 +437,48 @@ export function injectController(source, { socketPath, secret, logLevel = 'info'
       object['unified-delay'] = health.unifiedDelay === true;
       object['tcp-concurrent'] = health.tcpConcurrent === true;
     }
-    return `${JSON.stringify(object, null, 2)}\n`;
+    if (validMode) object.mode = validMode;
+    composed = `${JSON.stringify(object, null, 2)}\n`;
+  } else {
+    const { remove } = yamlEntries(source);
+    const body = remove(blocked).join('\n').replace(/\s+$/, '');
+    const lines = [
+      body,
+      '',
+      '# 以下字段由 Clash for fnOS 托管，修改后会在下次启动或应用配置时被覆盖。',
+      `external-controller-unix: ${scalar(socketPath)}`,
+      `secret: ${scalar(secret)}`,
+      `log-level: ${scalar(logLevel)}`,
+    ];
+    if (network) {
+      lines.push(`mixed-port: ${network.ports.mixed}`);
+      if (network.ports.http > 0) lines.push(`port: ${network.ports.http}`);
+      if (network.ports.socks > 0) lines.push(`socks-port: ${network.ports.socks}`);
+      lines.push(`allow-lan: ${network.allowLan === true}`);
+    }
+    if (health) {
+      lines.push(`unified-delay: ${health.unifiedDelay === true}`);
+      lines.push(`tcp-concurrent: ${health.tcpConcurrent === true}`);
+    }
+    if (validMode) lines.push(`mode: ${validMode}`);
+    lines.push('');
+    composed = lines.join('\n');
   }
-  const { remove } = yamlEntries(source);
-  const body = remove(blocked).join('\n').replace(/\s+$/, '');
-  const lines = [
-    body,
-    '',
-    '# 以下字段由 Clash for fnOS 托管，修改后会在下次启动或应用配置时被覆盖。',
-    `external-controller-unix: ${scalar(socketPath)}`,
-    `secret: ${scalar(secret)}`,
-    `log-level: ${scalar(logLevel)}`,
-  ];
-  if (network) {
-    lines.push(`mixed-port: ${network.ports.mixed}`);
-    if (network.ports.http > 0) lines.push(`port: ${network.ports.http}`);
-    if (network.ports.socks > 0) lines.push(`socks-port: ${network.ports.socks}`);
-    lines.push(`allow-lan: ${network.allowLan === true}`);
+  if (tun && typeof tun === 'object') {
+    if (tun.enabled === true) {
+      composed = setTunEnabled(composed, true, {
+        interfaceName: tun.interfaceName || '',
+        excludeUid: tun.excludeUid ?? null,
+      });
+      composed = ensureTunDns(composed, { nameservers: Array.isArray(tun.dnsServers) ? tun.dnsServers : [] });
+    } else if (hasTopLevel(composed, 'tun')) {
+      composed = setTunEnabled(composed, false);
+    }
   }
-  if (health) {
-    lines.push(`unified-delay: ${health.unifiedDelay === true}`);
-    lines.push(`tcp-concurrent: ${health.tcpConcurrent === true}`);
-  }
-  lines.push('');
-  return lines.join('\n');
+  return composed;
+}
+
+/** Backward-compatible alias for composeRuntimeConfig. */
+export function injectController(source, options = {}) {
+  return composeRuntimeConfig(source, options);
 }

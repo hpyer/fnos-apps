@@ -76,6 +76,8 @@ async function startedManager(t, port = 23456, options = {}) {
   const fixture = await setup(t, options);
   await addFakeCore(fixture.manager, 'installed-one');
   await activateManually(fixture.manager, 'installed-one');
+  fixture.manager.state.mixedPort = port;
+  await fixture.manager.saveState();
   await fixture.manager.config.save(configSource(port));
   await fixture.manager.startCore();
   return fixture;
@@ -145,11 +147,12 @@ test('配置保存成功后重启，失败自动回滚且当前配置不变', as
   assert.equal((await manager.status()).core.state, 'running');
 });
 
-test('切换代理模式写入配置并通知运行中的 Core', async t => {
+test('切换代理模式由应用接管并通知运行中的 Core，不改写默认配置源文件', async t => {
   const { manager } = await startedManager(t, 23459);
   await manager.setMode('global');
   assert.equal((await manager.readConfig()).info.mode, 'global');
   assert.equal((await manager.status()).core.mode, 'global');
+  assert.equal((await manager.config.readDefault()).info.mode, 'rule', '默认配置源文件不应被 setMode 改写');
   await manager.setMode('rule');
   assert.equal((await manager.status()).core.mode, 'rule');
   await assert.rejects(() => manager.setMode('turbo'), /代理模式无效/);
@@ -159,14 +162,17 @@ test('切换代理模式写入配置并通知运行中的 Core', async t => {
   assert.ok(config.managedKeys.includes('external-controller'));
   assert.ok(config.managedKeys.includes('secret'));
   assert.ok(config.managedKeys.includes('log-level'));
+  assert.ok(config.managedKeys.includes('mode'));
+  assert.ok(config.managedKeys.includes('tun'));
 });
 
-test('订阅下载与应用会替换配置并重启 Core', async t => {
+test('订阅下载与应用切换配置源并重启 Core，不覆盖默认配置', async t => {
   const subscription = '# downloaded subscription\nmixed-port: 23460\nmode: rule\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n';
   const { manager } = await startedManager(t, 23460, {
     fetcher: async () => new Response(subscription, { status: 200 }),
     resolver: async () => [{ address: '93.184.216.34' }],
   });
+  const defaultBefore = (await manager.config.readDefault()).source;
   const added = await manager.addSubscription({ name: '测试订阅', url: 'https://sub.example.com/api?token=hidden', intervalHours: 0 });
   assert.match(added.urlMasked, /\?\*\*\*/);
   assert.doesNotMatch(JSON.stringify(await manager.status()), /token=hidden/);
@@ -177,7 +183,11 @@ test('订阅下载与应用会替换配置并重启 Core', async t => {
   const config = await manager.readConfig();
   assert.equal(config.kind, 'subscription');
   assert.equal(config.subscriptionId, added.id);
+  assert.equal((await manager.config.readDefault()).source, defaultBefore, '启用订阅不应覆盖默认配置');
   assert.equal((await manager.status()).core.state, 'running');
+  await assert.rejects(() => manager.deleteSubscription(added.id), /不能删除当前正在使用的订阅/);
+  await manager.activateDefaultConfig();
+  assert.equal((await manager.readConfig()).active.kind, 'default');
   await manager.deleteSubscription(added.id);
   assert.equal((await manager.status()).subscriptions.length, 0);
 });
@@ -186,6 +196,8 @@ test('配置 proxies 直接定义的节点会单独返回', async t => {
   const { manager } = await setup(t);
   await addFakeCore(manager, 'installed-one');
   await activateManually(manager, 'installed-one');
+  manager.state.mixedPort = 23476;
+  await manager.saveState();
   await manager.config.save([
     'mixed-port: 23476',
     'mode: rule',
@@ -233,9 +245,9 @@ test('只有节点列表的订阅应用时自动补充分组和规则', async t 
   const applied = await manager.applySubscription(added.id);
   assert.deepEqual(applied.augmented, ['proxy-groups', 'rules']);
   const config = await manager.readConfig();
-  assert.match(config.source, /proxy-groups:/);
-  assert.match(config.source, /- name: 节点选择/);
-  assert.match(config.source, /MATCH,节点选择/);
+  assert.match(config.runtime.source, /proxy-groups:/);
+  assert.match(config.runtime.source, /- name: 节点选择/);
+  assert.match(config.runtime.source, /MATCH,节点选择/);
   assert.equal((await manager.proxies()).local.count, 1);
   assert.equal((await manager.status()).core.state, 'running');
 });
@@ -282,6 +294,8 @@ test('版本启用、回滚和删除保护', async t => {
   await addFakeCore(manager, 'installed-one');
   await addFakeCore(manager, 'installed-two', { version: '1.19.32' });
   await activateManually(manager, 'installed-one');
+  manager.state.mixedPort = 23461;
+  await manager.saveState();
   await manager.config.save(configSource(23461));
   await manager.startCore();
 
@@ -379,6 +393,8 @@ test('端口被占用时拒绝启动并给出明确错误', async t => {
   const { manager } = await setup(t);
   await addFakeCore(manager, 'installed-one');
   await activateManually(manager, 'installed-one');
+  manager.state.mixedPort = port;
+  await manager.saveState();
   await manager.config.save(configSource(port));
   const blocker = createServer();
   await new Promise(resolve => blocker.listen({ host: '127.0.0.1', port }, resolve));
@@ -509,6 +525,8 @@ test('代理提供商来自配置 proxy-providers', async t => {
   const { manager } = await setup(t);
   await addFakeCore(manager, 'installed-one');
   await activateManually(manager, 'installed-one');
+  manager.state.mixedPort = 23472;
+  await manager.saveState();
   await manager.config.save(`${configSource(23472)}proxy-providers:\n  airport:\n    type: http\n    url: https://example.com/sub\n    interval: 3600\n`);
   await manager.startCore();
   const data = await manager.proxies();
@@ -525,7 +543,7 @@ test('代理提供商来自配置 proxy-providers', async t => {
   await manager.refreshProvider('airport');
 });
 
-test('TUN 开关写入配置并重启内核', async t => {
+test('TUN 开关由应用接管并在运行配置中叠加，不改写原配置', async t => {
   const { manager } = await startedManager(t, 23466);
   manager.serviceHelperReady = async () => true;
   manager.tunStatus = async () => {
@@ -534,6 +552,8 @@ test('TUN 开关写入配置并重启内核', async t => {
   };
   await manager.setTun(true);
   assert.equal((await manager.readConfig()).info.tunEnabled, true);
+  assert.equal((await manager.config.readDefault()).info.tunEnabled, false, '默认配置源文件不应被改写');
+  assert.match(await readFile(manager.runtimeConfigPath, 'utf8'), /^  enable: true$/m);
   assert.equal((await manager.status()).environment.tunEnabled, true);
   assert.equal((await manager.status()).core.state, 'running');
   await manager.setTun(false);
@@ -541,12 +561,13 @@ test('TUN 开关写入配置并重启内核', async t => {
   assert.equal((await manager.status()).environment.tunEnabled, false);
 });
 
-test('TUN 未创建网卡时回滚配置并报错', async t => {
+test('TUN 未创建网卡时回滚状态并报错', async t => {
   const { manager } = await startedManager(t, 23469);
   manager.serviceHelperReady = async () => true;
   manager.tunStatus = async () => ({ configured: false, active: false, device: 'Meta', tunDevicePresent: true, capability: { known: true, capNetAdmin: false, root: false }, message: '内核进程缺少 CAP_NET_ADMIN' });
   await assert.rejects(() => manager.setTun(true), /增强模式未生效：内核进程缺少 CAP_NET_ADMIN/);
   assert.equal((await manager.readConfig()).info.tunEnabled, false);
+  assert.equal(manager.state.tunEnabled, false);
   assert.equal((await manager.status()).core.state, 'running');
 });
 
@@ -578,6 +599,8 @@ test('系统代理状态读取 /etc/environment', async t => {
   const { manager } = await setup(t, { systemEnvironmentFile: envFile });
   await addFakeCore(manager, 'installed-one');
   await activateManually(manager, 'installed-one');
+  manager.state.mixedPort = 23467;
+  await manager.saveState();
   await manager.config.save(configSource(23467));
   await writeFile(envFile, 'http_proxy=http://127.0.0.1:23467\nhttps_proxy=http://127.0.0.1:23467\n');
   assert.equal((await manager.status()).environment.systemProxy, true);
@@ -651,6 +674,8 @@ test('系统代理开关执行辅助脚本并回读状态', async t => {
   const helper = path.join(helperDir, 'system-proxy');
   await writeFile(helper, `#!/bin/sh\nif [ "$1" = enable ]; then printf 'http_proxy=http://127.0.0.1:%s\\n' "$2" > '${envFile}'; else : > '${envFile}'; fi\n`);
   await chmod(helper, 0o755);
+  manager.state.mixedPort = 23468;
+  await manager.saveState();
   await manager.config.save(configSource(23468));
   manager.coreState = 'running';
   await manager.setSystemProxy(true);
@@ -693,6 +718,8 @@ test('首次启动下载外部数据时提供准备进度与字节进度', async
   const { manager } = await setup(t, { bootstrapData: true });
   await addFakeCore(manager, 'installed-one');
   await activateManually(manager, 'installed-one');
+  manager.state.mixedPort = 23473;
+  await manager.saveState();
   await manager.config.save(configSource(23473));
   const requested = [];
   manager.githubFetcher = async url => {
@@ -735,6 +762,8 @@ test('流量统计累计持久化并在内核与管理服务重启后保留', as
   const { manager, root, appRoot } = fixture;
   await addFakeCore(manager, 'installed-one');
   await activateManually(manager, 'installed-one');
+  manager.state.mixedPort = 23474;
+  await manager.saveState();
   await manager.config.save(configSource(23474));
   await manager.startCore();
   await waitFor(() => manager.trafficStats.cumulative.down > 0);
@@ -795,4 +824,151 @@ test('损坏的流量统计文件不阻塞管理服务启动', async t => {
   await manager.init();
   assert.equal(manager.statsSummary().cumulative.down, 0);
   assert.equal(manager.statsSummary().heatmap.cells.length > 0, true);
+});
+
+test('激活订阅手动与定时更新后自动重应用，且保留应用接管的 TUN、mode 与端口', async t => {
+  let payload = 'mixed-port: 7890\nmode: rule\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n';
+  const { manager } = await startedManager(t, 23480, {
+    fetcher: async () => new Response(payload, { status: 200 }),
+    resolver: async () => [{ address: '93.184.216.34' }],
+  });
+  manager.serviceHelperReady = async () => true;
+  manager.tunStatus = async () => {
+    const info = (await manager.readConfig()).info;
+    return { configured: info.tunEnabled, active: info.tunEnabled, device: 'Meta', tunDevicePresent: true, capability: { known: true, capNetAdmin: true, root: false }, message: '' };
+  };
+
+  const added = await manager.addSubscription({ name: '机场订阅', url: 'https://sub.example.com/a', intervalHours: 1 });
+  await manager.applySubscription(added.id);
+  await manager.setTun(true);
+  await manager.setMode('global');
+  await manager.setSettings({ mixedPort: 23481, allowLan: true });
+
+  const defaultBefore = (await manager.config.readDefault()).source;
+
+  // 手动更新订阅内容（订阅原文仍未开 tun、mode 为 rule、端口为 7890）
+  payload = '# v2\nmixed-port: 9999\nmode: rule\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n';
+  const manualUpdated = await manager.updateSubscription(added.id);
+  assert.equal(manualUpdated.reapplied, true);
+  let runtime = await readFile(manager.runtimeConfigPath, 'utf8');
+  assert.match(runtime, /^  enable: true$/m, '手动更新后 TUN 应保持开启');
+  assert.match(runtime, /^mode: global$/m, '手动更新后代理模式应保持 global');
+  assert.match(runtime, /^mixed-port: 23481$/m, '手动更新后端口应保持应用设置');
+  assert.match(runtime, /^# v2$/m);
+  assert.equal((await manager.config.readDefault()).source, defaultBefore);
+
+  // 定时自动更新订阅内容
+  const item = manager.config.findSubscription(added.id);
+  item.updatedAt = new Date(Date.now() - 2 * 3600000).toISOString();
+  payload = '# v3\nmixed-port: 8888\nmode: direct\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n';
+  await manager.runScheduledSubscriptions();
+  runtime = await readFile(manager.runtimeConfigPath, 'utf8');
+  assert.match(runtime, /^# v3$/m);
+  assert.match(runtime, /^  enable: true$/m, '定时更新后 TUN 应保持开启');
+  assert.match(runtime, /^mode: global$/m, '定时更新后代理模式应保持 global');
+  assert.match(runtime, /^mixed-port: 23481$/m, '定时更新后端口应保持应用设置');
+
+  // 定时更新拉到非法配置时，保留旧缓存与运行中 Core 不中断
+  item.updatedAt = new Date(Date.now() - 2 * 3600000).toISOString();
+  payload = 'mixed-port: 8888\nINVALID_CONFIG: true\nproxies: []\nrules:\n  - MATCH,DIRECT\n';
+  await manager.runScheduledSubscriptions();
+  assert.equal((await manager.status()).core.state, 'running');
+  assert.match(await manager.config.readSubscriptionContent(added.id), /^# v3$/m);
+  assert.match(manager.config.findSubscription(added.id).lastError, /配置校验失败/);
+});
+
+test('默认配置与订阅配置同级切换、编辑隔离与运行配置预览脱敏', async t => {
+  const subText = 'mixed-port: 7890\nmode: rule\ntun:\n  enable: true\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n';
+  const { manager } = await startedManager(t, 23482, {
+    fetcher: async () => new Response(subText, { status: 200 }),
+    resolver: async () => [{ address: '93.184.216.34' }],
+  });
+  const added = await manager.addSubscription({ name: '同级订阅', url: 'https://sub.example.com/b', intervalHours: 0 });
+  await manager.applySubscription(added.id);
+
+  // 订阅自带 tun: enable: true，但应用开关为 false 时，运行配置应强制关闭 TUN
+  const cfgSub = await manager.readConfig();
+  assert.equal(cfgSub.active.kind, 'subscription');
+  assert.equal(cfgSub.runtime.info.tunEnabled, false);
+  assert.match(cfgSub.runtime.source, /^  enable: false$/m);
+  assert.doesNotMatch(cfgSub.runtime.source, new RegExp(manager.state.controllerSecret));
+
+  // 在订阅激活时编辑默认配置，不应切走当前订阅
+  const customDefault = configSource(23482, '# custom-default\n');
+  const savedDefault = await manager.saveConfig(customDefault);
+  assert.equal(savedDefault.configSaved, true);
+  assert.equal(savedDefault.appliedToRuntime, false);
+  assert.equal((await manager.readConfig()).active.kind, 'subscription');
+
+  // 切回默认配置，应生效刚才编辑的默认配置且不丢失订阅
+  await manager.activateDefaultConfig();
+  const cfgDef = await manager.readConfig();
+  assert.equal(cfgDef.active.kind, 'default');
+  assert.match(cfgDef.runtime.source, /# custom-default/);
+  assert.equal(manager.config.listSubscriptions().length, 1);
+});
+
+test('旧版目录升级初始化时自动迁移端口、mode 与 TUN 状态', async t => {
+  const base = await mkdtemp(path.join(os.tmpdir(), 'clash-upgrade-state-'));
+  const root = path.join(base, 'var');
+  const appRoot = path.join(base, 'app');
+  await mkdir(appRoot, { recursive: true });
+  await mkdir(path.join(root, 'config'), { recursive: true });
+  await writeFile(path.join(appRoot, 'version'), 'version = 1.0.1\n');
+  await writeFile(path.join(root, 'config/config.yaml'), 'mixed-port: 23499\nallow-lan: true\nmode: global\ntun:\n  enable: true\nproxies: []\nrules:\n  - MATCH,DIRECT\n', { mode: 0o600 });
+  await writeFile(path.join(root, 'config/meta.json'), JSON.stringify({ kind: 'manual', subscriptionId: '', updatedAt: '2026-01-01T00:00:00Z' }));
+  await writeFile(path.join(root, 'state.json'), JSON.stringify({ autoStart: false, networkManaged: false }));
+
+  const manager = new ClashManager(root, { appRoot, platform: 'linux', arch: 'x64', bootstrapData: false });
+  t.after(async () => {
+    await manager.close().catch(() => {});
+    await rm(base, { recursive: true, force: true });
+  });
+  await manager.init();
+  assert.equal(manager.state.mixedPort, 23499);
+  assert.equal(manager.state.allowLan, true);
+  assert.equal(manager.state.networkManaged, true);
+  assert.equal(manager.state.mode, 'global');
+  assert.equal(manager.state.tunEnabled, true);
+  const cfg = await manager.readConfig();
+  assert.equal(cfg.active.kind, 'default');
+  assert.equal(cfg.defaultConfig.kind, 'manual');
+});
+
+test('编辑订阅配置可保存并应用，校验失败回滚且下次更新订阅覆盖本地修改', async t => {
+  let payload = 'mixed-port: 7890\nmode: rule\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n';
+  const { manager } = await startedManager(t, 23485, {
+    fetcher: async () => new Response(payload, { status: 200 }),
+    resolver: async () => [{ address: '93.184.216.34' }],
+  });
+  const added = await manager.addSubscription({ name: '可编辑订阅', url: 'https://sub.example.com/edit', intervalHours: 0 });
+  await manager.applySubscription(added.id);
+  await manager.setMode('global');
+
+  // 1) 编辑当前激活的订阅并保存，应立即重启应用且保留应用接管项
+  const edited = await manager.saveSubscriptionContent(added.id, '# local sub edit\nmixed-port: 7890\nmode: rule\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n');
+  assert.equal(edited.configSaved, true);
+  assert.equal(edited.appliedToRuntime, true);
+  let runtime = await readFile(manager.runtimeConfigPath, 'utf8');
+  assert.match(runtime, /# local sub edit/);
+  assert.match(runtime, /^mode: global$/m);
+
+  // 2) 编辑为非法配置时校验失败并保留原订阅内容与运行中 Core
+  await assert.rejects(
+    () => manager.saveSubscriptionContent(added.id, 'mixed-port: 7890\nINVALID_CONFIG: true\nproxies: []\nrules:\n  - MATCH,DIRECT\n'),
+    /配置校验失败/,
+  );
+  assert.match(await manager.config.readSubscriptionContent(added.id), /# local sub edit/);
+  assert.equal((await manager.status()).core.state, 'running');
+
+  // 3) 纯节点列表按 subscription 类型校验应通过
+  const nodeOnly = 'mixed-port: 7890\nproxies:\n  - name: N1\n    type: ss\n';
+  assert.equal((await manager.validateConfig(nodeOnly, { kind: 'subscription' })).ok, true);
+
+  // 4) 下次更新订阅时覆盖本地修改并重新应用
+  payload = '# upstream fresh\nmixed-port: 7890\nmode: rule\nproxies: []\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\n';
+  const updated = await manager.updateSubscription(added.id);
+  assert.equal(updated.reapplied, true);
+  assert.doesNotMatch(await manager.config.readSubscriptionContent(added.id), /# local sub edit/);
+  assert.match(await readFile(manager.runtimeConfigPath, 'utf8'), /# upstream fresh/);
 });
