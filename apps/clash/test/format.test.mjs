@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   changeText, configKindLabel, connectionTarget, delayLevel, delayText, formatBytes, formatClock,
-  formatDuration, formatTime, heatLevel, modeLabel, levelLabel, truncate,
+  formatDateTime, formatDuration, formatTime, heatLevel, modeLabel, levelLabel, truncate,
 } from '../src/web/format.mjs';
 
 test('字节与速率格式化', () => {
@@ -66,6 +66,9 @@ test('时间、截断与时钟', () => {
   assert.equal(formatTime('0001-01-01T00:00:00Z'), '—');
   assert.equal(formatTime(''), '—');
   assert.equal(formatClock(value), '03:04:05');
+  assert.equal(formatDateTime(new Date(2026, 0, 2, 3, 4, 5, 67).toISOString()), '2026-01-02 03:04:05.067');
+  assert.equal(formatDateTime(''), '—');
+  assert.equal(formatDateTime('invalid'), '—');
   assert.equal(truncate('abcdef', 4), 'abc…');
   assert.equal(truncate('abc', 4), 'abc');
   assert.equal(truncate(null, 4), '');

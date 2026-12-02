@@ -127,11 +127,11 @@
             </div>
             <div class="heatmap">
               <div class="heatmap-body">
-                <div class="heatmap-weekdays" aria-hidden="true"><span></span><span>周一</span><span></span><span>周三</span><span></span><span>周五</span><span></span></div>
-                <div class="heatmap-main">
-                  <div id="heatmap-months" class="heatmap-months" aria-hidden="true"></div>
-                  <div id="heatmap-grid" class="heatmap-grid" role="img" aria-label="近 12 个月每日流量热力图"></div>
+                <div id="heatmap-months" class="heatmap-months" aria-hidden="true"></div>
+                <div class="heatmap-weekdays" aria-hidden="true">
+                  <div class="heatmap-weekdays-inner"><span>周一</span><span></span><span>周三</span><span></span><span>周五</span><span></span><span>周日</span></div>
                 </div>
+                <div id="heatmap-grid" class="heatmap-grid" role="img" aria-label="近 12 个月每日流量热力图"></div>
               </div>
               <div class="heatmap-foot">
                 <span id="heatmap-summary" class="muted">—</span>
@@ -143,15 +143,15 @@
 
         <div class="stats-row stats-row-lists">
           <article class="card stat-card">
-            <div class="card-head"><div><h2>供应商</h2><p class="muted">累计流量</p></div><button type="button" class="link-button" data-stats-more="providers">查看更多</button></div>
+            <div class="card-head"><div><h2>供应商</h2></div><button type="button" class="link-button" data-stats-more="providers">查看更多</button></div>
             <div id="stats-providers" class="stat-list"><p class="empty">暂无统计数据</p></div>
           </article>
           <article class="card stat-card">
-            <div class="card-head"><div><h2>策略组</h2><p class="muted">累计流量</p></div><button type="button" class="link-button" data-stats-more="groups">查看更多</button></div>
+            <div class="card-head"><div><h2>策略组</h2></div><button type="button" class="link-button" data-stats-more="groups">查看更多</button></div>
             <div id="stats-groups" class="stat-list"><p class="empty">暂无统计数据</p></div>
           </article>
           <article class="card stat-card">
-            <div class="card-head"><div><h2>热门节点</h2><p class="muted">累计流量</p></div><button type="button" class="link-button" data-stats-more="nodes">查看更多</button></div>
+            <div class="card-head"><div><h2>热门节点</h2></div><button type="button" class="link-button" data-stats-more="nodes">查看更多</button></div>
             <div id="stats-nodes" class="stat-list"><p class="empty">暂无统计数据</p></div>
           </article>
         </div>
@@ -172,7 +172,7 @@
       </section>
 
       <section id="view-proxies" class="view" hidden>
-        <div class="toolbar">
+        <div class="toolbar proxies-toolbar">
           <input id="proxy-search" type="search" placeholder="搜索节点或策略组" aria-label="搜索节点">
           <span id="proxy-summary" class="muted">—</span>
           <button id="delay-all" type="button" class="primary">一键测速</button>
@@ -180,12 +180,12 @@
         <p id="proxy-mode-hint" class="mode-hint" hidden></p>
 
         <article class="card">
-          <div class="card-head"><div><h2>代理提供商</h2><p class="muted">来自配置 proxy-providers，点击展开全部节点</p></div><div class="actions"><button id="toggle-providers" type="button">全部展开</button></div></div>
+          <div class="card-head"><div><h2>代理提供商</h2><p class="muted">proxy-providers 节点</p></div><div class="actions"><button id="toggle-providers" type="button">全部展开</button></div></div>
           <div id="node-providers" class="provider-list"><p class="empty">Core 运行后加载节点</p></div>
         </article>
 
         <article id="local-nodes-card" class="card" hidden>
-          <div class="card-head"><div><h2>配置节点</h2><p class="muted">配置 proxies 中直接定义的节点（非代理提供商）</p></div><div class="actions"><span id="local-nodes-count" class="muted"></span><button id="toggle-local-nodes" type="button">展开</button></div></div>
+          <div class="card-head"><div><h2>配置节点</h2><p class="muted">proxies 直接定义的节点</p></div><div class="actions"><span id="local-nodes-count" class="muted"></span><button id="toggle-local-nodes" type="button">展开</button></div></div>
           <div id="local-node-grid" class="node-grid" hidden></div>
         </article>
 
@@ -231,18 +231,36 @@
       </section>
 
       <section id="view-logs" class="view" hidden>
-        <div class="toolbar">
+        <div class="toolbar logs-toolbar">
           <select id="log-level" aria-label="日志级别"><option value="">全部级别</option><option value="debug">调试</option><option value="info">信息</option><option value="warning">警告</option><option value="error">错误</option></select>
           <input id="log-search" type="search" placeholder="搜索日志" aria-label="搜索日志">
           <label class="check"><input id="log-follow" type="checkbox" checked> 自动滚动</label>
-          <button id="log-clear" type="button">清空视图</button>
+          <div class="logs-toolbar-right">
+            <span id="log-size" class="log-size muted" title="本地日志文件总大小">日志文件 —</span>
+            <button id="log-clear" type="button">清空视图</button>
+            <div class="log-clear-picker">
+              <button id="log-prune-trigger" type="button" class="danger menu-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="log-prune-menu">
+                <span>清除日志</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div id="log-prune-menu" class="dropdown-menu" role="menu" aria-label="清除日志" hidden>
+                <button type="button" role="menuitem" data-log-clear="all" class="danger-item">清除全部</button>
+                <button type="button" role="menuitem" data-log-clear="7d">清除 7 天前</button>
+                <button type="button" role="menuitem" data-log-clear="15d">清除 15 天前</button>
+              </div>
+            </div>
+          </div>
         </div>
-        <div class="card log-card"><div id="log-list" class="log-list"></div><p id="log-empty" class="empty">暂无日志</p></div>
+        <div class="card log-card">
+          <div class="log-head" aria-hidden="true"><span>时间</span><span>级别</span><span class="log-source-col">来源</span><span>内容</span></div>
+          <div id="log-list" class="log-list"></div>
+          <p id="log-empty" class="empty">暂无日志</p>
+        </div>
       </section>
 
       <section id="view-settings" class="view" hidden>
         <article class="card">
-          <div class="card-head"><div><h2>运行设置</h2></div></div>
+          <div class="card-head"><div><h2>运行设置</h2></div><div class="actions"><button id="save-settings" type="button" class="primary">保存设置</button></div></div>
           <div class="settings-form compact">
             <div class="setting-row"><label for="set-mixed-port">混合端口</label><input id="set-mixed-port" class="setting-input" type="number" min="1" max="65535" inputmode="numeric"></div>
             <div class="setting-row"><label for="set-http-port">HTTP 端口</label><input id="set-http-port" class="setting-input" type="number" min="0" max="65535" inputmode="numeric" placeholder="0 表示关闭"></div>
@@ -274,8 +292,8 @@
             <div class="switch-row"><span title="只写入 /etc/environment，仅新登录会话生效；透明代理请用增强模式">NAS 系统代理（环境变量）</span><label class="switch"><input id="set-system-proxy" type="checkbox" aria-label="NAS 系统代理"><i></i></label></div>
             <div class="switch-row"><span>增强模式（TUN）</span><label class="switch"><input id="set-tun" type="checkbox" aria-label="增强模式（TUN）"><i></i></label></div>
             <div class="setting-row"><label for="set-loglevel">日志级别</label><select id="set-loglevel" class="setting-select"><option value="debug">调试</option><option value="info">信息</option><option value="warning">警告</option><option value="error">错误</option><option value="silent">静默</option></select></div>
+            <div class="setting-row"><label for="set-log-retention">日志保存天数</label><input id="set-log-retention" class="setting-input" type="number" min="1" max="365" inputmode="numeric" placeholder="30"></div>
             <div class="setting-row"><label for="set-channel">更新渠道</label><select id="set-channel" class="setting-select"></select></div>
-            <div class="actions"><button id="save-settings" type="button" class="primary">保存设置</button></div>
           </div>
         </article>
 
@@ -358,6 +376,18 @@
     <div class="dialog-head"><h2 id="connection-title">连接详情</h2><button type="button" class="icon-button" data-close="connection-dialog" aria-label="关闭">×</button></div>
     <div class="dialog-body"><dl id="connection-detail" class="connection-detail"></dl></div>
     <div class="dialog-foot"><button id="connection-close" type="button" class="danger">关闭连接</button><button type="button" data-close="connection-dialog">返回</button></div>
+  </dialog>
+
+  <dialog id="log-dialog" class="dialog" aria-labelledby="log-detail-title">
+    <div class="dialog-head"><h2 id="log-detail-title">日志详情</h2><button type="button" class="icon-button" data-close="log-dialog" aria-label="关闭">×</button></div>
+    <div class="dialog-body">
+      <dl id="log-detail" class="connection-detail"></dl>
+      <pre id="log-detail-message" class="log-detail-message"></pre>
+    </div>
+    <div class="dialog-foot">
+      <button id="log-detail-copy" type="button">复制内容</button>
+      <button type="button" data-close="log-dialog">关闭</button>
+    </div>
   </dialog>
 
   <dialog id="stats-dialog" class="dialog stats-dialog" aria-labelledby="stats-dialog-title">

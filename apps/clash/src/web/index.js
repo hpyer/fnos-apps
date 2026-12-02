@@ -3,7 +3,7 @@ import { watchAppUpdates } from '@fnos/version-check/client';
 import { encryptCredential } from '@fnos/privilege/client';
 import {
   changeText, configKindLabel, connectionTarget, delayLevel, delayText, formatBytes, formatClock,
-  formatDuration, formatTime, heatLevel, levelLabel, modeLabel, truncate,
+  formatDateTime, formatDuration, formatTime, heatLevel, levelLabel, modeLabel, truncate,
 } from './format.mjs';
 
 const BASE = '/app/clash-for-fnos';
@@ -35,6 +35,8 @@ const state = {
   initializedProxies: false,
   logTimer: 0,
   currentConnection: null,
+  currentLog: null,
+  logStats: null,
   lastError: '',
   stats: null,
   distributionRange: 'today',
@@ -156,7 +158,7 @@ function showView(view) {
   if (view === 'proxies') refreshProxies();
   if (view === 'connections') refreshConnections();
   if (view === 'config') ensureConfig();
-  if (view === 'logs') scheduleLogRender();
+  if (view === 'logs') { renderLogStats(); scheduleLogRender(); }
   if (view === 'settings') { renderSettingsForm(true); renderCoreVersions(); renderJob(); refreshData().catch(() => {}); }
   if (view === 'overview') refreshStats();
 }
@@ -337,6 +339,7 @@ function renderDistribution() {
   const previous = (Number(data.previous?.up) || 0) + (Number(data.previous?.down) || 0);
   const text = changeText(total, previous, range === 'today' ? '对比昨日' : '对比上月同期');
   compare.textContent = text;
+  compare.title = text;
   compare.hidden = !text;
 }
 
@@ -460,6 +463,10 @@ async function refreshStatus() {
       state.connections = { connections: [], uploadTotal: 0, downloadTotal: 0 };
     }
     state.status = status;
+    if (status.logs) {
+      state.logStats = status.logs;
+      renderLogStats();
+    }
     if (status.preparation?.active || !state.preparation?.active) state.preparation = status.preparation || state.preparation;
     if (state.preparation?.active) watchPreparation();
     renderSidebar(status);
@@ -782,11 +789,12 @@ function renderProxies() {
 
   const providerNodes = providers.map(provider => providerCard(provider, search)).filter(Boolean);
   const providerEmpty = localNodes.length
-    ? '配置未使用 proxy-providers，节点见下方「配置节点」'
-    : '配置中未定义 proxy-providers';
+    ? '未配置 proxy-providers，节点见下方「配置节点」'
+    : '未配置 proxy-providers';
   $('node-providers').replaceChildren(...(providerNodes.length ? providerNodes : [node('p', search ? '没有匹配的提供商' : providerEmpty, 'empty')]));
 
   $('local-nodes-card').hidden = localNodes.length === 0;
+  $('local-nodes-card').classList.toggle('is-open', state.localNodesOpen);
   $('local-nodes-count').textContent = `${localNodes.length} 个节点`;
   $('toggle-local-nodes').textContent = state.localNodesOpen ? '收起' : '展开';
   if (state.localNodesOpen) {
@@ -1339,6 +1347,19 @@ function filteredLogs() {
     (!search || `${entry.message} ${entry.source}`.toLowerCase().includes(search)));
 }
 
+function renderLogStats() {
+  const el = $('log-size');
+  if (!el) return;
+  const stats = state.logStats;
+  if (!stats) {
+    el.textContent = '日志文件 —';
+    el.title = '本地日志文件总大小';
+    return;
+  }
+  el.textContent = `日志文件 ${formatBytes(stats.bytes)}`;
+  el.title = `共 ${stats.files || 0} 个日志文件 · 默认保留 ${stats.retentionDays || 30} 天`;
+}
+
 function logRow(entry) {
   const row = node('div', '', 'log-row');
   row.append(
@@ -1348,7 +1369,38 @@ function logRow(entry) {
     node('span', entry.message, 'log-message'),
   );
   row.title = `${entry.at} ${entry.message}`;
+  row.addEventListener('click', () => openLogDetail(entry));
   return row;
+}
+
+function openLogDetail(entry) {
+  state.currentLog = entry;
+  const levelSpan = node('span', levelLabel(entry.level), `log-level ${entry.level}`);
+  const detail = $('log-detail');
+  detail.replaceChildren(
+    node('dt', '时间'), node('dd', formatDateTime(entry.at)),
+    node('dt', '级别'), (() => { const dd = node('dd'); dd.append(levelSpan); return dd; })(),
+    node('dt', '来源'), node('dd', String(entry.source || 'app').toUpperCase()),
+  );
+  $('log-detail-message').textContent = entry.message || '';
+  $('log-dialog').showModal();
+}
+
+async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    try { await navigator.clipboard.writeText(text); return true; } catch { /* fallback below */ }
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.append(area);
+  area.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { ok = false; }
+  area.remove();
+  return ok;
 }
 
 function renderLogs() {
@@ -1373,6 +1425,58 @@ function wireLogs() {
   $('log-level').addEventListener('change', renderLogs);
   $('log-search').addEventListener('input', renderLogs);
   $('log-clear').addEventListener('click', () => { state.logs = []; renderLogs(); });
+  $('log-detail-copy').addEventListener('click', async () => {
+    const entry = state.currentLog;
+    if (!entry) return;
+    const text = `[${formatDateTime(entry.at)}] [${levelLabel(entry.level)}] [${String(entry.source || 'app').toUpperCase()}] ${entry.message || ''}`;
+    if (await copyText(text)) notify('已复制到剪贴板', 'success', 2000);
+    else notify('复制失败，请手动选中复制', 'warning');
+  });
+
+  const menu = $('log-prune-menu');
+  const trigger = $('log-prune-trigger');
+  const setMenuOpen = open => {
+    menu.hidden = !open;
+    trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+  trigger.addEventListener('click', event => {
+    event.stopPropagation();
+    setMenuOpen(menu.hidden);
+  });
+  menu.addEventListener('click', event => event.stopPropagation());
+  document.addEventListener('click', () => { if (!menu.hidden) setMenuOpen(false); });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && !menu.hidden) setMenuOpen(false); });
+
+  const confirmText = {
+    all: ['清除全部日志', '将清空内存中的实时日志，并删除或清空本地所有日志文件，此操作不可恢复。'],
+    '7d': ['清除 7 天前日志', '将删除 7 天前的历史日志条目及归档文件，保留最近 7 天的日志。'],
+    '15d': ['清除 15 天前日志', '将删除 15 天前的历史日志条目及归档文件，保留最近 15 天的日志。'],
+  };
+  for (const item of menu.querySelectorAll('[data-log-clear]')) {
+    item.addEventListener('click', async () => {
+      const scope = item.dataset.logClear;
+      setMenuOpen(false);
+      const [title, desc] = confirmText[scope] || ['清除日志', '确定要清除日志吗？'];
+      if (!(await askConfirm(title, desc))) return;
+      const result = await act(() => post('logs/clear', { scope }), scope === 'all' ? '已清除全部日志' : `已清除 ${scope === '7d' ? 7 : 15} 天前日志`);
+      if (!result) return;
+      if (result.stats) {
+        state.logStats = result.stats;
+        renderLogStats();
+      }
+      if (scope === 'all') {
+        state.logs = [];
+      } else {
+        const days = scope === '7d' ? 7 : 15;
+        const cutoff = Date.now() - days * 86400000;
+        state.logs = state.logs.filter(entry => {
+          const parsed = Date.parse(entry.at);
+          return !Number.isFinite(parsed) || parsed >= cutoff;
+        });
+      }
+      renderLogs();
+    });
+  }
 }
 
 /* ---------------------------------------------------------------- settings */
@@ -1430,6 +1534,7 @@ function renderSettingsForm(force = false) {
     $('set-ua-prefix').textContent = status.settings.userAgentPrefix || '—';
     $('set-ua-suffix').value = status.settings.userAgentSuffix ?? 'clash.meta; clash';
     $('set-loglevel').value = status.settings.logLevel;
+    $('set-log-retention').value = String(status.settings.logRetentionDays ?? 30);
     const channels = status.versions.channels || [];
     const select = $('set-channel');
     if (select.options.length !== channels.length) {
@@ -1584,8 +1689,30 @@ async function confirmCoreAction(action, item) {
   if (result) { await refreshStatus(); renderSettingsForm(true); }
 }
 
+function collectSettingsPayload(overrides = {}) {
+  return {
+    autoStart: $('set-autostart').checked,
+    autoRestart: $('set-autorestart').checked,
+    allowLan: $('set-allow-lan').checked,
+    mixedPort: Number($('set-mixed-port').value || 0),
+    httpPort: Number($('set-http-port').value || 0),
+    socksPort: Number($('set-socks-port').value || 0),
+    logLevel: $('set-loglevel').value,
+    logRetentionDays: Number($('set-log-retention').value || 30),
+    channel: $('set-channel').value,
+    delayIntervalMinutes: Number($('set-delay-interval').value || 0),
+    delayTestUrl: $('set-delay-url').value.trim(),
+    delayConcurrency: Number($('set-delay-concurrency').value || 5),
+    unifiedDelay: $('set-unified-delay').checked,
+    tcpConcurrent: $('set-tcp-concurrent').checked,
+    githubMirror: githubMirrorValue(),
+    userAgentSuffix: $('set-ua-suffix').value.trim(),
+    ...overrides,
+  };
+}
+
 function wireSettings() {
-  for (const element of [$('set-autostart'), $('set-autorestart'), $('set-allow-lan'), $('set-mixed-port'), $('set-http-port'), $('set-socks-port'), $('set-delay-interval'), $('set-delay-url'), $('set-delay-concurrency'), $('set-unified-delay'), $('set-tcp-concurrent'), $('set-github-mirror-select'), $('set-github-mirror'), $('set-ua-suffix'), $('set-loglevel'), $('set-channel')]) {
+  for (const element of [$('set-autostart'), $('set-autorestart'), $('set-allow-lan'), $('set-mixed-port'), $('set-http-port'), $('set-socks-port'), $('set-delay-interval'), $('set-delay-url'), $('set-delay-concurrency'), $('set-unified-delay'), $('set-tcp-concurrent'), $('set-github-mirror-select'), $('set-github-mirror'), $('set-ua-suffix'), $('set-loglevel'), $('set-log-retention'), $('set-channel')]) {
     const event = ['number', 'text', 'url'].includes(element.type) ? 'input' : 'change';
     element.addEventListener(event, () => { state.settingsDirty = true; });
   }
@@ -1595,24 +1722,7 @@ function wireSettings() {
     if (custom) $('set-github-mirror').focus();
   });
   $('save-settings').addEventListener('click', async () => {
-    const result = await privilegedAct(async password => post('settings/save', {
-      autoStart: $('set-autostart').checked,
-      autoRestart: $('set-autorestart').checked,
-      allowLan: $('set-allow-lan').checked,
-      mixedPort: Number($('set-mixed-port').value || 0),
-      httpPort: Number($('set-http-port').value || 0),
-      socksPort: Number($('set-socks-port').value || 0),
-      logLevel: $('set-loglevel').value,
-      channel: $('set-channel').value,
-      delayIntervalMinutes: Number($('set-delay-interval').value || 0),
-      delayTestUrl: $('set-delay-url').value.trim(),
-      delayConcurrency: Number($('set-delay-concurrency').value || 5),
-      unifiedDelay: $('set-unified-delay').checked,
-      tcpConcurrent: $('set-tcp-concurrent').checked,
-      githubMirror: githubMirrorValue(),
-      userAgentSuffix: $('set-ua-suffix').value.trim(),
-      password,
-    }), '设置已保存');
+    const result = await privilegedAct(async password => post('settings/save', collectSettingsPayload({ password })), '设置已保存');
     if (result) { state.settingsDirty = false; await refreshStatus(); renderSettingsForm(true); if (state.configLoaded) refreshRuntimeConfigPreview(); }
   });
   $('set-data-model').addEventListener('change', () => {
@@ -1661,24 +1771,7 @@ function wireSettings() {
     buttonEl.textContent = '检查中…';
     const result = await act(async () => {
       if (state.status?.settings?.channel !== channel) {
-        await post('settings/save', {
-          autoStart: $('set-autostart').checked,
-          autoRestart: $('set-autorestart').checked,
-          allowLan: $('set-allow-lan').checked,
-          mixedPort: Number($('set-mixed-port').value || 0),
-          httpPort: Number($('set-http-port').value || 0),
-          socksPort: Number($('set-socks-port').value || 0),
-          logLevel: $('set-loglevel').value,
-          channel,
-          delayIntervalMinutes: Number($('set-delay-interval').value || 0),
-          delayTestUrl: $('set-delay-url').value.trim(),
-          delayConcurrency: Number($('set-delay-concurrency').value || 5),
-          unifiedDelay: $('set-unified-delay').checked,
-          tcpConcurrent: $('set-tcp-concurrent').checked,
-          githubMirror: githubMirrorValue(),
-          userAgentSuffix: $('set-ua-suffix').value.trim(),
-          password,
-        });
+        await post('settings/save', collectSettingsPayload({ channel }));
         state.settingsDirty = false;
       }
       return post('core/check', { channel });
