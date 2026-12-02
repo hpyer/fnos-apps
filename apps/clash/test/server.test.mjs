@@ -34,6 +34,7 @@ function createManager() {
   manager.listBackups = async () => [{ id: '2026-01-01T00-00-00-000Z-manual.yaml', label: 'x', size: 10 }];
   manager.diagnostics = async () => ({ core: { running: true }, hints: ['测试提示'], network: { addresses: [], checks: [] } });
   manager.logsHistory = () => [{ seq: 1, at: new Date().toISOString(), level: 'info', source: 'app', message: 'hello log' }];
+  manager.logsStats = async () => ({ bytes: 1024, files: 2, retentionDays: 30 });
   manager.proxies = async () => ({ groups: [], proxies: {} });
   manager.connections = async () => ({ connections: [], uploadTotal: 0, downloadTotal: 0 });
   manager.statsSummary = () => ({
@@ -72,6 +73,7 @@ function createManager() {
   manager.refreshProvider = async name => ({ name });
   manager.closeConnection = record('closeConnection');
   manager.closeAllConnections = record('closeAllConnections');
+  manager.clearLogs = record('clearLogs');
   return manager;
 }
 
@@ -171,7 +173,9 @@ test('GET 接口返回状态、配置、日志与流量流', async t => {
   assert.equal(preparation.status, 200);
   assert.equal(JSON.parse(preparation.text).preparation.active, false);
   assert.equal((await socketRequest(socket, '/api/backups', { headers: ADMIN })).status, 200);
-  assert.equal((await socketRequest(socket, '/api/logs?limit=10', { headers: ADMIN })).status, 200);
+  const logsResponse = await socketRequest(socket, '/api/logs?limit=10', { headers: ADMIN });
+  assert.equal(logsResponse.status, 200);
+  assert.equal(JSON.parse(logsResponse.text).stats.bytes, 1024);
   const diagnostics = await socketRequest(socket, '/api/diagnostics', { headers: ADMIN });
   assert.equal(diagnostics.status, 200);
   assert.match(diagnostics.text, /测试提示/);
@@ -242,6 +246,8 @@ test('POST 接口要求 JSON、自定义头并正确分发操作', async t => {
   assert.equal((await socketRequest(socket, '/api/settings/tun', { ...POST, body: JSON.stringify({ enabled: true }) })).status, 200);
   assert.equal((await socketRequest(socket, '/api/proxy/provider/refresh', { ...POST, body: JSON.stringify({ name: 'airport' }) })).status, 200);
   assert.equal((await socketRequest(socket, '/api/connection/close-all', { ...POST, body: '{}' })).status, 200);
+  assert.equal((await socketRequest(socket, '/api/logs/clear', { ...POST, body: JSON.stringify({ scope: '7d' }) })).status, 200);
+  assert.deepEqual(manager.calls.at(-1), ['clearLogs', '7d']);
   assert.equal((await socketRequest(socket, '/api/unknown', { ...POST, body: '{}' })).status, 404);
   assert.equal((await socketRequest(socket, '/api/config/save', { ...POST, body: '{' })).status, 400);
 });

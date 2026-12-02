@@ -119,7 +119,10 @@ export async function serve(manager, { assets, socket, devPort, getCredentialKey
           case `${PREFIX}/api/backups`: return json(response, 200, { backups: await manager.listBackups() });
           case `${PREFIX}/api/diagnostics`: return json(response, 200, await manager.diagnostics());
           case `${PREFIX}/api/data`: return json(response, 200, await manager.dataStatus());
-          case `${PREFIX}/api/logs`: return json(response, 200, { logs: manager.logsHistory({ limit: Number(url.searchParams.get('limit')) || 300, minLevel: url.searchParams.get('level') || '' }) });
+          case `${PREFIX}/api/logs`: return json(response, 200, {
+            logs: manager.logsHistory({ limit: Number(url.searchParams.get('limit')) || 300, minLevel: url.searchParams.get('level') || '' }),
+            stats: manager.logsStats ? await manager.logsStats() : { bytes: 0, files: 0, retentionDays: 30 },
+          });
           case `${PREFIX}/api/proxies`: return json(response, 200, await manager.proxies());
           case `${PREFIX}/api/connections`: return json(response, 200, await manager.connections());
           case `${PREFIX}/api/stats`: return json(response, 200, manager.statsSummary());
@@ -189,6 +192,7 @@ export async function serve(manager, { assets, socket, devPort, getCredentialKey
         case 'proxy/delay-all': return json(response, 200, await manager.delayAll());
         case 'connection/close': return json(response, 200, await manager.closeConnection(input.id));
         case 'connection/close-all': return json(response, 200, await manager.closeAllConnections());
+        case 'logs/clear': return json(response, 200, await manager.clearLogs(input.scope));
         default: return json(response, 404, { error: '未找到接口' });
       }
     } catch (error) {

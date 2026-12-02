@@ -38,7 +38,7 @@ async function setup(t, options = {}) {
   await writeFile(controlFile, JSON.stringify(options.control || {}));
   process.env.FAKE_CORE_CONTROL = controlFile;
   const manager = new ClashManager(root, {
-    appRoot, platform: 'linux', arch: 'x64', fetcher: options.fetcher, resolver: options.resolver, systemEnvironmentFile: options.systemEnvironmentFile, privilegedHelperDir: options.privilegedHelperDir, bootstrapData: options.bootstrapData === true,
+    appRoot, platform: 'linux', arch: 'x64', fetcher: options.fetcher, resolver: options.resolver, systemEnvironmentFile: options.systemEnvironmentFile, privilegedHelperDir: options.privilegedHelperDir, bootstrapData: options.bootstrapData === true, now: options.now,
   });
   manager.validateCore = async () => ({ version: '1.19.33', flavor: 'MetaCubeX' });
   await manager.init();
@@ -971,4 +971,33 @@ test('编辑订阅配置可保存并应用，校验失败回滚且下次更新�
   assert.equal(updated.reapplied, true);
   assert.doesNotMatch(await manager.config.readSubscriptionContent(added.id), /# local sub edit/);
   assert.match(await readFile(manager.runtimeConfigPath, 'utf8'), /# upstream fresh/);
+});
+
+test('日志保存天数配置与按时间/全部清除日志', async t => {
+  let currentNow = Date.parse('2026-12-02T10:00:00Z');
+  const { manager } = await setup(t, { now: () => currentNow });
+  const initial = await manager.status();
+  assert.equal(initial.settings.logRetentionDays, 30);
+  assert.ok(initial.logs.bytes > 0);
+
+  await assert.rejects(() => manager.setSettings({ logRetentionDays: 0 }), /日志保存天数必须是 1–365 天/);
+  await assert.rejects(() => manager.setSettings({ logRetentionDays: 366 }), /日志保存天数必须是 1–365 天/);
+  await manager.setSettings({ logRetentionDays: 14 });
+  assert.equal((await manager.status()).settings.logRetentionDays, 14);
+
+  // 写入一条 10 天前日志和一条当前日志
+  currentNow = Date.parse('2026-11-22T10:00:00Z');
+  manager.log('info', 'ten-days-ago-log');
+  currentNow = Date.parse('2026-12-02T10:00:00Z');
+  manager.log('info', 'recent-log');
+
+  await assert.rejects(() => manager.clearLogs('3d'), /日志清除范围无效/);
+  await manager.clearLogs('7d');
+  const after7d = manager.logsHistory({ limit: 50 }).map(item => item.message);
+  assert.equal(after7d.includes('ten-days-ago-log'), false);
+  assert.equal(after7d.includes('recent-log'), true);
+
+  const clearedAll = await manager.clearLogs('all');
+  assert.equal(clearedAll.stats.bytes, 0);
+  assert.equal(manager.logsHistory().length, 0);
 });

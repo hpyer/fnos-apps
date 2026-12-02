@@ -145,7 +145,7 @@ export class ClashManager extends EventEmitter {
     this.statsFile = path.join(root, 'stats.json');
     this.logFile = path.join(root, 'logs/manager.log');
     this.state = {
-      autoStart: true, autoRestart: true, logLevel: 'info', channel: 'metacubex-stable', controllerSecret: '',
+      autoStart: true, autoRestart: true, logLevel: 'info', logRetentionDays: 30, channel: 'metacubex-stable', controllerSecret: '',
       mode: 'rule', tunEnabled: false,
       mixedPort: 7890, httpPort: 0, socksPort: 0, allowLan: false, networkManaged: true, autoSystemProxy: false,
       githubMirror: 'https://ghfast.top/',
@@ -270,7 +270,12 @@ export class ClashManager extends EventEmitter {
     await ensureDir(this.embeddedDir, 0o700);
     await ensureDir(path.join(this.root, 'logs'), 0o700);
     await ensureDir(path.join(this.runtimeDir, 'staging'), 0o700);
-    this.logs = new LogHub({ file: this.logFile, secrets: () => [this.state.controllerSecret] });
+    this.logs = new LogHub({
+      file: this.logFile,
+      extraFiles: [path.join(this.root, 'logs/stdout.log')],
+      now: () => this.now(),
+      secrets: () => [this.state.controllerSecret],
+    });
     await this.logs.init();
 
     this.version = await this.readVersion();
@@ -282,6 +287,9 @@ export class ClashManager extends EventEmitter {
     if (!normalizeMirror(this.state.githubMirror)) this.state.githubMirror = 'https://ghfast.top/';
     if (!Number.isInteger(this.state.delayIntervalMinutes) || this.state.delayIntervalMinutes < 0 || this.state.delayIntervalMinutes > 1440) this.state.delayIntervalMinutes = 30;
     if (!Number.isInteger(this.state.delayConcurrency) || this.state.delayConcurrency < 1 || this.state.delayConcurrency > 20) this.state.delayConcurrency = 5;
+    if (!Number.isInteger(this.state.logRetentionDays) || this.state.logRetentionDays < 1 || this.state.logRetentionDays > 365) this.state.logRetentionDays = 30;
+    this.logs.setRetentionDays(this.state.logRetentionDays);
+    await this.logs.pruneOlderThan(this.state.logRetentionDays).catch(() => {});
     let stateChanged = false;
     if (!/^[a-f0-9]{48}$/.test(this.state.controllerSecret || '')) {
       this.state.controllerSecret = randomSecret(24);
@@ -1310,7 +1318,8 @@ export class ClashManager extends EventEmitter {
         autoRestart: this.state.autoRestart,
         lastError: this.lastError,
       },
-      settings: { autoStart: this.state.autoStart, autoRestart: this.state.autoRestart, logLevel: this.state.logLevel, channel: this.state.channel, mixedPort: this.state.mixedPort, httpPort: this.state.httpPort, socksPort: this.state.socksPort, allowLan: this.state.allowLan === true, githubMirror: this.state.githubMirror, userAgentSuffix: this.state.userAgentSuffix, userAgentPrefix: this.userAgentPrefixText(), userAgent: this.userAgent(), delayIntervalMinutes: this.state.delayIntervalMinutes, delayTestUrl: this.state.delayTestUrl, delayConcurrency: this.state.delayConcurrency, unifiedDelay: this.state.unifiedDelay, tcpConcurrent: this.state.tcpConcurrent },
+      settings: { autoStart: this.state.autoStart, autoRestart: this.state.autoRestart, logLevel: this.state.logLevel, logRetentionDays: this.state.logRetentionDays, channel: this.state.channel, mixedPort: this.state.mixedPort, httpPort: this.state.httpPort, socksPort: this.state.socksPort, allowLan: this.state.allowLan === true, githubMirror: this.state.githubMirror, userAgentSuffix: this.state.userAgentSuffix, userAgentPrefix: this.userAgentPrefixText(), userAgent: this.userAgent(), delayIntervalMinutes: this.state.delayIntervalMinutes, delayTestUrl: this.state.delayTestUrl, delayConcurrency: this.state.delayConcurrency, unifiedDelay: this.state.unifiedDelay, tcpConcurrent: this.state.tcpConcurrent },
+      logs: await this.logsStats(),
       config,
       versions: await this.versionSummary(),
       subscriptions: this.config.listSubscriptions(),
@@ -1713,6 +1722,11 @@ export class ClashManager extends EventEmitter {
       if (!CORE_LEVELS.has(input.logLevel)) fail('日志级别无效');
       next.logLevel = input.logLevel;
     }
+    if (input.logRetentionDays !== undefined) {
+      const days = Number(input.logRetentionDays);
+      if (!Number.isInteger(days) || days < 1 || days > 365) fail('日志保存天数必须是 1–365 天');
+      next.logRetentionDays = days;
+    }
     if (input.channel !== undefined) {
       channelConfig(input.channel);
       if (input.channel !== this.state.channel) {
@@ -1749,11 +1763,16 @@ export class ClashManager extends EventEmitter {
     const hasNetworkInput = ['mixedPort', 'httpPort', 'socksPort', 'allowLan'].some(key => input[key] !== undefined);
     if (hasNetworkInput) next.networkManaged = true;
     const logLevelChanged = next.logLevel !== this.state.logLevel;
+    const retentionChanged = next.logRetentionDays !== this.state.logRetentionDays;
     const healthChanged = next.unifiedDelay !== this.state.unifiedDelay || next.tcpConcurrent !== this.state.tcpConcurrent;
     const networkChanged = next.mixedPort !== this.state.mixedPort || next.httpPort !== this.state.httpPort
       || next.socksPort !== this.state.socksPort || next.allowLan !== this.state.allowLan;
     this.state = next;
     await this.saveState();
+    if (retentionChanged && this.logs) {
+      this.logs.setRetentionDays(next.logRetentionDays);
+      await this.logs.pruneOlderThan(next.logRetentionDays).catch(() => {});
+    }
     if ((networkChanged || healthChanged) && (this.coreState === 'running' || this.coreState === 'starting')) {
       try {
         await this.exclusive(async () => {
@@ -2480,9 +2499,23 @@ export class ClashManager extends EventEmitter {
     return this.logs.history({ limit, minLevel });
   }
 
+  async logsStats() {
+    return this.logs ? await this.logs.stats() : { bytes: 0, files: 0, retentionDays: this.state.logRetentionDays };
+  }
+
+  async clearLogs(scope = 'all') {
+    if (!['all', '7d', '15d'].includes(scope)) fail('日志清除范围无效');
+    if (!this.logs) return { scope, removedFiles: 0, removedLines: 0, stats: { bytes: 0, files: 0, retentionDays: this.state.logRetentionDays } };
+    const result = scope === 'all'
+      ? await this.logs.clearAll()
+      : await this.logs.pruneOlderThan(scope === '7d' ? 7 : 15);
+    return { scope, ...result };
+  }
+
   startScheduler() {
     clearInterval(this.schedulerTimer);
     this.lastDelayAt = this.now();
+    this.lastLogPruneAt = this.now();
     this.schedulerTimer = setInterval(() => this.runScheduledTasks().catch(error => this.log('error', `定时任务失败：${error.message}`)), 60000);
     this.schedulerTimer.unref?.();
   }
@@ -2491,6 +2524,16 @@ export class ClashManager extends EventEmitter {
     await this.runScheduledSubscriptions();
     await this.runScheduledDelay();
     await this.runScheduledData();
+    await this.runScheduledLogPrune();
+  }
+
+  async runScheduledLogPrune() {
+    if (this.closed || !this.logs) return;
+    if (this.now() - (this.lastLogPruneAt || 0) < 6 * 3600000) return;
+    this.lastLogPruneAt = this.now();
+    await this.logs.pruneOlderThan(this.state.logRetentionDays).catch(error => {
+      this.log('warning', `定时清理过期日志失败：${error.message}`);
+    });
   }
 
   async runScheduledDelay() {
