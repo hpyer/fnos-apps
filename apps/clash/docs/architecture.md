@@ -35,7 +35,7 @@ mihomo 子进程（当前激活槽位）
 - 概览内存优先读取 Controller `/memory`，不可用时读取 Core 进程 `/proc/<pid>/status` 的 VmRSS，避免只显示“—”。
 - 所有出站请求（订阅下载、外部数据下载、Core 版本检查/下载、应用更新检查）统一经过 `manager.githubFetcher()`/repository 的 fetch 包装：`withUserAgent()` 移除调用方自带的 `user-agent`，写入由 `Mihomo/<内核版本>; ClashForFNOS/<应用版本>` 前缀加用户自定义后缀（默认 `clash.meta; clash`）组成的完整 User-Agent；前缀随内核切换和启动自动刷新，设置页展示生成的前缀。
 - 覆盖安装（不卸载旧版本）时 fnOS 会先停止应用，依次执行 `upgrade_init` → 替换 target → `upgrade_callback`，再重新启动应用。`upgrade_init` 在解包前运行、拿不到新包内容，因此不做文件校验（内置 Core 由管理进程启动时校验并在页面报错）；生命周期脚本一旦失败，原因必须写入 `TRIM_TEMP_LOGFILE`，否则应用中心只显示「执行脚本出错且原因未知」。
-- 日志中心对 Controller secret、`secret/password/token` 字段和 URL 查询参数脱敏；`logs/manager.log` 达到 2 MiB 时轮转为 `manager.log.1`。生命周期脚本另将管理进程标准输出写入 `logs/stdout.log`，避免与结构化日志并发写同一文件。
+- 日志中心对 Controller secret、`secret/password/token` 字段和 URL 查询参数脱敏；`logs/manager.log` 达到 2 MiB 时按时间戳轮转为归档文件（最多保留 50 份），并按 `logRetentionDays`（默认 30 天，范围 1–365 天）在启动、修改设置和定时任务中自动清理过期日志，同时支持通过 `POST /api/logs/clear` 按全部、7 天前或 15 天前手动清除。生命周期脚本另将管理进程标准输出写入 `logs/stdout.log`，避免与结构化日志并发写同一文件，统计大小与清理时一并纳入管理。
 
 ## 流量统计
 
