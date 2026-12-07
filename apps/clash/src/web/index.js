@@ -40,6 +40,7 @@ const state = {
   lastError: '',
   stats: null,
   distributionRange: 'today',
+  heatmapScope: 'all',
   coreRunning: false,
   statsDialogCategory: '',
 };
@@ -343,21 +344,51 @@ function renderDistribution() {
   compare.hidden = !text;
 }
 
+const HEATMAP_SCOPES = {
+  all: { label: '全部', totalKey: 'total', upKey: 'up', downKey: 'down' },
+  proxy: { label: '代理', totalKey: 'proxyTotal', upKey: 'proxyUp', downKey: 'proxyDown' },
+  direct: { label: '直连', totalKey: 'directTotal', upKey: 'directUp', downKey: 'directDown' },
+};
+
 function renderHeatmap() {
+  const scope = Object.hasOwn(HEATMAP_SCOPES, state.heatmapScope) ? state.heatmapScope : 'all';
+  const meta = HEATMAP_SCOPES[scope];
+  for (const [id, value] of [['heatmap-all', 'all'], ['heatmap-proxy', 'proxy'], ['heatmap-direct', 'direct']]) {
+    const button = $(id);
+    const active = value === scope;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
   const heatmap = state.stats?.heatmap;
   const grid = $('heatmap-grid');
   const months = $('heatmap-months');
+  const scopePrefix = scope === 'all' ? '' : meta.label;
   if (!heatmap?.cells?.length) {
     grid.replaceChildren();
     months.replaceChildren();
     grid.style.removeProperty('--weeks');
     months.style.removeProperty('--weeks');
     $('heatmap-total').textContent = '—';
-    $('heatmap-total').title = '近 12 个月上传 + 下载合计';
+    $('heatmap-total').title = `近 12 个月${scopePrefix}上传 + 下载合计`;
     $('heatmap-summary').textContent = '暂无统计数据';
     return;
   }
-  const max = heatmap.cells.reduce((value, cell) => (cell ? Math.max(value, Number(cell.total) || 0) : value), 0);
+  const cellTotal = cell => Number(cell[meta.totalKey]) || 0;
+  const cellUp = cell => Number(cell[meta.upKey]) || 0;
+  const cellDown = cell => Number(cell[meta.downKey]) || 0;
+  let max = 0;
+  let computedTotal = 0;
+  let computedActiveDays = 0;
+  for (const cell of heatmap.cells) {
+    if (!cell) continue;
+    const total = cellTotal(cell);
+    if (total > max) max = total;
+    computedTotal += total;
+    if (total > 0) computedActiveDays += 1;
+  }
+  const scopeStats = heatmap.scopes?.[scope];
+  const total = scopeStats ? Number(scopeStats.total) || 0 : computedTotal;
+  const activeDays = scopeStats ? Number(scopeStats.activeDays) || 0 : computedActiveDays;
   grid.style.setProperty('--weeks', String(heatmap.weeks));
   months.style.setProperty('--weeks', String(heatmap.weeks));
   grid.replaceChildren(...heatmap.cells.map(cell => {
@@ -366,8 +397,11 @@ function renderHeatmap() {
       element.className = 'is-empty';
       return element;
     }
-    element.className = `level-${heatLevel(cell.total, max)}`;
-    element.title = `${cell.date} · 下载 ${formatBytes(cell.down)} · 上传 ${formatBytes(cell.up)}`;
+    const value = cellTotal(cell);
+    element.className = `level-${heatLevel(value, max)}`;
+    element.title = scope === 'all'
+      ? `${cell.date} · 下载 ${formatBytes(cellDown(cell))} · 上传 ${formatBytes(cellUp(cell))}`
+      : `${cell.date}（${meta.label}）· 下载 ${formatBytes(cellDown(cell))} · 上传 ${formatBytes(cellUp(cell))}`;
     return element;
   }));
   months.replaceChildren(...(heatmap.months || []).map(item => {
@@ -375,12 +409,12 @@ function renderHeatmap() {
     element.style.gridColumn = `${item.week + 1} / span 4`;
     return element;
   }));
-  $('heatmap-total').textContent = formatBytes(heatmap.total);
-  $('heatmap-total').title = '近 12 个月上传 + 下载合计';
-  $('heatmap-summary').textContent = heatmap.total > 0
-    ? `${heatmap.activeDays} 天有流量 · 近 12 个月`
-    : '近 12 个月暂无流量';
-  grid.setAttribute('aria-label', `近 12 个月每日流量热力图，${heatmap.activeDays} 天有流量，合计 ${formatBytes(heatmap.total)}`);
+  $('heatmap-total').textContent = formatBytes(total);
+  $('heatmap-total').title = `近 12 个月${scopePrefix}上传 + 下载合计`;
+  $('heatmap-summary').textContent = total > 0
+    ? `${activeDays} 天有${scopePrefix}流量 · 近 12 个月`
+    : `近 12 个月暂无${scopePrefix}流量`;
+  grid.setAttribute('aria-label', `近 12 个月每日${scopePrefix}流量热力图，${activeDays} 天有流量，合计 ${formatBytes(total)}`);
 }
 
 function renderStats() {
@@ -404,6 +438,9 @@ async function refreshStats() {
 function wireStats() {
   $('dist-today').addEventListener('click', () => { state.distributionRange = 'today'; renderDistribution(); });
   $('dist-month').addEventListener('click', () => { state.distributionRange = 'month'; renderDistribution(); });
+  for (const [id, scope] of [['heatmap-all', 'all'], ['heatmap-proxy', 'proxy'], ['heatmap-direct', 'direct']]) {
+    $(id).addEventListener('click', () => { state.heatmapScope = scope; renderHeatmap(); });
+  }
   for (const button of document.querySelectorAll('[data-stats-more]')) {
     button.addEventListener('click', () => openStatsDialog(button.dataset.statsMore));
   }

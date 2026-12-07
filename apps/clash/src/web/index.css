@@ -140,8 +140,9 @@ main { max-width: 1180px; margin: 0; }
 .dist-dot.direct { background: color-mix(in srgb, var(--muted) 55%, transparent); }
 
 .heatmap-card { display: flex; flex-direction: column; gap: 10px; }
-.heatmap-card .card-head { margin-bottom: 0; }
-.heatmap-total { font-size: 18px; font-weight: 680; white-space: nowrap; }
+.heatmap-card .card-head { margin-bottom: 0; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.heatmap-head-right { display: flex; align-items: center; gap: 10px; margin-left: auto; flex-wrap: wrap; }
+.heatmap-total { font-size: 18px; font-weight: 680; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .heatmap { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .heatmap-body { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 4px 6px; min-width: 0; }
 .heatmap-months { grid-column: 2; grid-row: 1; display: grid; grid-template-columns: repeat(var(--weeks, 53), minmax(0, 1fr)); gap: 2px; height: 16px; font-size: 10px; color: var(--muted); line-height: 1; overflow: hidden; }
@@ -575,6 +576,7 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
   .stats-row { gap: 10px; }
   .distribution-card, .heatmap-card, .stat-card { padding: 14px; }
   .segmented button { min-height: 32px; }
+  .heatmap-head-right { width: 100%; margin-left: 0; justify-content: space-between; }
   .heatmap-body { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .heatmap-grid { grid-column: 1; grid-row: 1; gap: 1px; }
   .heatmap-weekdays, .heatmap-months { display: none; }

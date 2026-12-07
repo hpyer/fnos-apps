@@ -123,7 +123,14 @@
           <article class="card heatmap-card">
             <div class="card-head">
               <div><h2>流量热力图</h2><p class="muted">近 12 个月每日流量（上传 + 下载）</p></div>
-              <strong id="heatmap-total" class="heatmap-total">—</strong>
+              <div class="heatmap-head-right">
+                <div class="segmented" role="group" aria-label="流量热力图筛选">
+                  <button id="heatmap-all" type="button" class="is-active" aria-pressed="true">全部</button>
+                  <button id="heatmap-proxy" type="button" aria-pressed="false">代理</button>
+                  <button id="heatmap-direct" type="button" aria-pressed="false">直连</button>
+                </div>
+                <strong id="heatmap-total" class="heatmap-total">—</strong>
+              </div>
             </div>
             <div class="heatmap">
               <div class="heatmap-body">

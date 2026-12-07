@@ -309,7 +309,18 @@ export class TrafficStats {
         } else {
           const key = localDateKey(date);
           const day = this.days.get(key) || emptyDay();
-          cells.push({ date: key, up: day.up, down: day.down, total: day.up + day.down });
+          cells.push({
+            date: key,
+            up: day.up,
+            down: day.down,
+            total: day.up + day.down,
+            proxyUp: day.proxyUp,
+            proxyDown: day.proxyDown,
+            proxyTotal: day.proxyUp + day.proxyDown,
+            directUp: day.directUp,
+            directDown: day.directDown,
+            directTotal: day.directUp + day.directDown,
+          });
         }
         if (index === 0) {
           const month = new Date(date).getMonth();
@@ -321,14 +332,30 @@ export class TrafficStats {
       }
       weeks += 1;
     }
-    let total = 0;
-    let activeDays = 0;
+    const scopes = {
+      all: { total: 0, activeDays: 0 },
+      proxy: { total: 0, activeDays: 0 },
+      direct: { total: 0, activeDays: 0 },
+    };
     for (const cell of cells) {
       if (!cell) continue;
-      total += cell.total;
-      if (cell.total > 0) activeDays += 1;
+      scopes.all.total += cell.total;
+      if (cell.total > 0) scopes.all.activeDays += 1;
+      scopes.proxy.total += cell.proxyTotal;
+      if (cell.proxyTotal > 0) scopes.proxy.activeDays += 1;
+      scopes.direct.total += cell.directTotal;
+      if (cell.directTotal > 0) scopes.direct.activeDays += 1;
     }
-    return { start: localDateKey(windowStart), end: localDateKey(today), weeks, cells, months, total, activeDays };
+    return {
+      start: localDateKey(windowStart),
+      end: localDateKey(today),
+      weeks,
+      cells,
+      months,
+      total: scopes.all.total,
+      activeDays: scopes.all.activeDays,
+      scopes,
+    };
   }
 
   prune(at) {

@@ -83,8 +83,21 @@ test('热力图窗口、周一开头与活跃天数', () => {
   const now = at(2026, 11, 30);
   const stats = new TrafficStats({ now: () => now });
   const inside = addDays(now, -30);
+  const inside2 = addDays(now, -2);
   const outside = addDays(now, -370);
-  stats.addSample({ session: { up: 1024, down: 2048 }, at: inside });
+  stats.addSample({
+    session: { up: 1024, down: 2048 },
+    connections: [
+      { up: 400, down: 600, kind: 'proxy', groups: ['Proxy'], node: 'N1', provider: 'P1' },
+      { up: 624, down: 1448, kind: 'direct', groups: [], node: '', provider: '' },
+    ],
+    at: inside,
+  });
+  stats.addSample({
+    session: { up: 1524, down: 2548 },
+    connections: [{ up: 500, down: 500, kind: 'direct', groups: [], node: '', provider: '' }],
+    at: inside2,
+  });
   stats.addSample({ session: { up: 2048, down: 4096 }, at: outside });
 
   const heatmap = stats.summary().heatmap;
@@ -93,8 +106,26 @@ test('热力图窗口、周一开头与活跃天数', () => {
   assert.equal(heatmap.end, '2026-11-30');
   assert.equal(heatmap.start, localDateKey(addDays(now, -(HEATMAP_DAYS - 1))));
   assert.ok(heatmap.weeks >= 52 && heatmap.weeks <= 54);
-  assert.equal(heatmap.total, 3072);
-  assert.equal(heatmap.activeDays, 1);
+  assert.equal(heatmap.total, 4072);
+  assert.equal(heatmap.activeDays, 2);
+  assert.deepEqual(heatmap.scopes, {
+    all: { total: 4072, activeDays: 2 },
+    proxy: { total: 1000, activeDays: 1 },
+    direct: { total: 3072, activeDays: 2 },
+  });
+  const insideCell = heatmap.cells.find(cell => cell?.date === localDateKey(inside));
+  assert.deepEqual(insideCell, {
+    date: localDateKey(inside),
+    up: 1024,
+    down: 2048,
+    total: 3072,
+    proxyUp: 400,
+    proxyDown: 600,
+    proxyTotal: 1000,
+    directUp: 624,
+    directDown: 1448,
+    directTotal: 2072,
+  });
 
   const dates = heatmap.cells.filter(Boolean).map(cell => cell.date);
   assert.ok(dates.includes(localDateKey(inside)));
