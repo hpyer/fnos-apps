@@ -70,6 +70,8 @@ function endOfWeek(ms) {
   return addDays(startOfWeek(ms), 6);
 }
 
+const DIRECT_TARGETS = new Set(['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE']);
+
 /**
  * Resolve one connection chain into the traffic buckets it belongs to.
  * Chain order in mihomo is not part of the API contract, so a name is classified
@@ -77,9 +79,10 @@ function endOfWeek(ms) {
  */
 export function classifyChains(chains, topology) {
   const list = (Array.isArray(chains) ? chains : []).filter(name => typeof name === 'string' && name);
-  const meaningful = list.filter(name => name !== 'DIRECT' && name !== 'REJECT');
+  const directTarget = list.some(name => DIRECT_TARGETS.has(name));
+  const meaningful = list.filter(name => !DIRECT_TARGETS.has(name));
   if (!meaningful.length) return { kind: 'direct', groups: [], node: '', provider: '' };
-  if (!topology) return { kind: 'proxy', groups: [], node: '', provider: '' };
+  if (!topology) return { kind: directTarget ? 'direct' : 'proxy', groups: [], node: '', provider: '' };
   const groups = [];
   let node = '';
   const nodeSet = topology.nodes instanceof Set ? topology.nodes : null;
@@ -87,8 +90,9 @@ export function classifyChains(chains, topology) {
     if (topology.groups?.has(name)) groups.push(name);
     else if (!node && (!nodeSet || nodeSet.size === 0 || nodeSet.has(name))) node = name;
   }
+  const kind = directTarget && !node ? 'direct' : 'proxy';
   const provider = node && topology.providers instanceof Map ? (topology.providers.get(node) || '') : '';
-  return { kind: 'proxy', groups, node, provider };
+  return { kind, groups, node, provider };
 }
 
 function readTotals(value) {

@@ -191,13 +191,16 @@ test('日桶保留 400 天', () => {
 
 test('链归因不依赖顺序，直接与拒绝不计入实体', () => {
   const topology = {
-    groups: new Set(['Proxy']),
+    groups: new Set(['Proxy', 'DirectGroup']),
     nodes: new Set(['Node A']),
     providers: new Map([['Node A', 'airport']]),
   };
   assert.deepEqual(classifyChains([], topology), { kind: 'direct', groups: [], node: '', provider: '' });
   assert.deepEqual(classifyChains(['DIRECT'], topology), { kind: 'direct', groups: [], node: '', provider: '' });
   assert.deepEqual(classifyChains(['REJECT'], topology), { kind: 'direct', groups: [], node: '', provider: '' });
+  assert.deepEqual(classifyChains(['DIRECT', 'DirectGroup'], topology), { kind: 'direct', groups: ['DirectGroup'], node: '', provider: '' });
+  assert.deepEqual(classifyChains(['DirectGroup', 'REJECT'], topology), { kind: 'direct', groups: ['DirectGroup'], node: '', provider: '' });
+  assert.deepEqual(classifyChains(['DIRECT', 'DirectGroup'], null), { kind: 'direct', groups: [], node: '', provider: '' });
   const forward = classifyChains(['Node A', 'Proxy'], topology);
   const backward = classifyChains(['Proxy', 'Node A'], topology);
   assert.deepEqual(forward, { kind: 'proxy', groups: ['Proxy'], node: 'Node A', provider: 'airport' });

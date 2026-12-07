@@ -825,7 +825,7 @@ export class ClashManager extends EventEmitter {
 
   startTrafficSampling() {
     this.stopTrafficSampling();
-    this.statsTimer = setInterval(() => { this.sampleTraffic().catch(() => {}); }, 3000);
+    this.statsTimer = setInterval(() => { this.sampleTraffic().catch(() => {}); }, 1000);
     this.statsTimer.unref?.();
   }
 
@@ -844,8 +844,9 @@ export class ClashManager extends EventEmitter {
       const data = await this.proxies();
       const groups = new Set((data.groups || []).map(group => group.name));
       const nodes = new Set();
+      const builtinTypes = new Set(['Direct', 'Reject', 'RejectDrop', 'Pass', 'Compatible']);
       for (const [name, value] of Object.entries(data.proxies || {})) {
-        if (groups.has(name) || value?.type === 'Direct' || value?.type === 'Reject') continue;
+        if (groups.has(name) || builtinTypes.has(value?.type)) continue;
         nodes.add(name);
       }
       const providers = new Map();
