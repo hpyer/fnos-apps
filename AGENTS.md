@@ -47,3 +47,5 @@
 提交信息遵循 Conventional Commits：`<type>(<scope>): <summary>`。
 
 允许类型：feat、fix、docs、style、refactor、perf、test、build、ci、chore。type 小写，summary 少于 72 个字符且末尾不加句号。破坏性变更使用 `!`，原因或迁移细节不明显时补充正文；无法确定 type/scope 时先询问。
+
+发布推送统一使用固定命令 `git push origin main --follow-tags`（`scripts/release.mjs` 创建的均为附注标签，会随 `main` 一并推送未上传的新发布标签；无需在命令中拼接具体版本号）。
