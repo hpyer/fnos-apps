@@ -117,6 +117,8 @@ main { max-width: 1180px; margin: 0; }
 .stats-row { display: grid; gap: 12px; min-width: 0; }
 .stats-row-primary { grid-template-columns: minmax(236px, 0.92fr) minmax(0, 2.08fr); }
 .stats-row-lists { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.stats-row-lists.no-providers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.stats-row-lists .stat-card[hidden] { display: none; }
 
 .segmented { display: inline-flex; flex: none; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-3); }
 .segmented button { min-height: 26px; padding: 2px 11px; border: none; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; }

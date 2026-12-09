@@ -284,7 +284,7 @@ function renderStatList(containerId, items) {
   container.replaceChildren(...renderStatRows(visible, max));
 }
 
-const STATS_LABELS = { providers: '供应商', groups: '策略组', nodes: '热门节点' };
+const STATS_LABELS = { providers: '热门提供商', groups: '热门策略组', nodes: '热门节点' };
 
 function renderStatsDialog() {
   const category = state.statsDialogCategory;
@@ -421,6 +421,9 @@ function renderStats() {
   renderDistribution();
   renderHeatmap();
   const lists = state.stats?.lists || {};
+  const hasProviders = Array.isArray(lists.providers) && lists.providers.length > 0;
+  $('stats-providers-card').hidden = !hasProviders;
+  $('stats-lists-row').classList.toggle('no-providers', !hasProviders);
   renderStatList('stats-providers', lists.providers);
   renderStatList('stats-groups', lists.groups);
   renderStatList('stats-nodes', lists.nodes);
