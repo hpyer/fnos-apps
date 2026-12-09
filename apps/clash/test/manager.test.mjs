@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeDatasetUrls } from '../src/datasets.mjs';
-import { ClashManager } from '../src/manager.mjs';
+import { command, ClashManager } from '../src/manager.mjs';
 import { hashFile } from '../src/storage.mjs';
 
 const FAKE_CORE = fileURLToPath(new URL('./fixtures/fake-core.mjs', import.meta.url));
@@ -443,8 +443,20 @@ test('内置 Geo 数据复制到私有运行目录', async t => {
   await writeFile(path.join(geoRoot, 'geosite.dat'), 'geosite-data');
   manager.packageMetadata = { geodata: { files: { 'geoip.dat': {}, 'geosite.dat': {} } } };
   await manager.ensureGeodata();
-  assert.equal(await readFile(path.join(manager.runtimeDir, 'geoip.dat'), 'utf8'), 'geoip-data');
-  assert.equal(await readFile(path.join(manager.runtimeDir, 'geosite.dat'), 'utf8'), 'geosite-data');
+  assert.equal(await readFile(path.join(manager.runtimeDir, 'GeoIP.dat'), 'utf8'), 'geoip-data');
+  assert.equal(await readFile(path.join(manager.runtimeDir, 'GeoSite.dat'), 'utf8'), 'geosite-data');
+});
+
+test('旧版小写或 GeoLite2-ASN 外部数据文件名自动迁移为 mihomo 规范名称', async t => {
+  const { manager } = await setup(t);
+  await writeFile(path.join(manager.runtimeDir, 'country.mmdb'), 'mmdb-data');
+  await writeFile(path.join(manager.runtimeDir, 'GeoLite2-ASN.mmdb'), 'asn-data');
+  await manager.migrateGeodataFilenames();
+  const entries = new Set(await readdir(manager.runtimeDir));
+  assert.equal(entries.has('Country.mmdb'), true);
+  assert.equal(entries.has('ASN.mmdb'), true);
+  assert.equal(entries.has('GeoLite2-ASN.mmdb'), false);
+  assert.equal(await readFile(path.join(manager.runtimeDir, 'ASN.mmdb'), 'utf8'), 'asn-data');
 });
 
 test('GitHub 加速地址返回 403 时回退直连', async t => {
@@ -471,8 +483,23 @@ test('外部数据设置与同步写入运行时目录', async t => {
   manager.githubFetcher = async () => ({ ok: true, body: (async function* () { yield Buffer.from('geo-data'); })() });
   const result = await manager.syncData('geoip', { restart: false });
   assert.equal(result.size, 8);
-  assert.equal(await readFile(path.join(manager.runtimeDir, 'geoip.dat'), 'utf8'), 'geo-data');
+  assert.equal(await readFile(path.join(manager.runtimeDir, 'GeoIP.dat'), 'utf8'), 'geo-data');
   await assert.rejects(() => manager.saveDataSettings({ intervalHours: 0 }), /1–720/);
+});
+
+test('外部数据主源失败时自动回退备用节点与 GitHub 镜像', async t => {
+  const { manager } = await setup(t);
+  const seen = [];
+  manager.githubFetcher = async url => {
+    seen.push(String(url));
+    if (!String(url).includes('fastly.jsdelivr.net')) return { ok: false, status: 502, body: { cancel: async () => {} } };
+    return { ok: true, headers: new Map(), body: (async function* () { yield Buffer.from('fallback-mmdb'); })() };
+  };
+  const result = await manager.syncData('country', { restart: false });
+  assert.equal(result.filename, 'Country.mmdb');
+  assert.equal(await readFile(path.join(manager.runtimeDir, 'Country.mmdb'), 'utf8'), 'fallback-mmdb');
+  assert.match(seen[0], /testingcf\.jsdelivr\.net/);
+  assert.match(seen[1], /fastly\.jsdelivr\.net/);
 });
 
 test('外部数据默认地址使用 jsDelivr 并保留自定义地址', () => {
@@ -752,9 +779,40 @@ test('首次启动下载外部数据时提供准备进度与字节进度', async
   assert.equal(finished.active, false);
   assert.equal(finished.error, '');
   assert.ok(finished.steps.every(step => step.state === 'done'));
-  assert.ok(requested.length >= 2, 'GeoIP 与 GeoSite 各下载一次');
+  assert.ok(requested.some(url => url.endsWith('/geoip.dat')), '首次启动应下载 GeoIP');
+  assert.ok(requested.some(url => url.endsWith('/geosite.dat')), '首次启动应下载 GeoSite');
+  assert.ok(requested.some(url => url.endsWith('/country.mmdb')), '首次启动应下载 Country MMDB');
   assert.equal((await manager.dataReadiness()).ready, true);
   assert.equal((await manager.status()).preparation.active, false);
+});
+
+test('包含 IP-ASN 规则的配置校验前自动补齐 ASN.mmdb 且保留超时诊断输出', async t => {
+  const { manager } = await setup(t, { bootstrapData: true });
+  await addFakeCore(manager, 'installed-one');
+  await activateManually(manager, 'installed-one');
+  const downloaded = [];
+  manager.githubFetcher = async url => {
+    downloaded.push(String(url));
+    return { ok: true, headers: new Map(), body: (async function* () { yield Buffer.from('data'); })() };
+  };
+  const seenRuns = [];
+  const origRun = manager.run.bind(manager);
+  manager.run = async (binary, args, options) => {
+    seenRuns.push({ binary, args, options });
+    return origRun(binary, args, options);
+  };
+  const sub = 'mixed-port: 23488\nmode: rule\nproxies: []\nproxy-groups: []\nrules:\n  - IP-ASN,13335,DIRECT\n  - GEOIP,CN,DIRECT\n  - MATCH,DIRECT\n';
+  await manager.validateConfig(sub, { kind: 'subscription' });
+  assert.ok(downloaded.some(url => url.endsWith('/GeoLite2-ASN.mmdb')), '应自动下载 ASN 数据库');
+  assert.equal(await readFile(path.join(manager.runtimeDir, 'ASN.mmdb'), 'utf8'), 'data');
+  assert.equal(seenRuns.at(-1).options.cwd, manager.runtimeDir);
+  assert.equal(seenRuns.at(-1).options.env.HOME, manager.runtimeDir);
+  assert.equal(seenRuns.at(-1).options.env.SAFE_PATHS, manager.runtimeDir);
+
+  await assert.rejects(
+    () => command(process.execPath, ['-e', "process.stdout.write(\"Can't find MMDB, start download\\n\"); setInterval(() => {}, 1000);"], { timeout: 500 }),
+    /命令执行超时（Can't find MMDB, start download）/,
+  );
 });
 
 test('流量统计累计持久化并在内核与管理服务重启后保留', async t => {

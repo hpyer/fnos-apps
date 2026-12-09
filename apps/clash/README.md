@@ -94,14 +94,14 @@ sudo /usr/local/lib/clash-for-fnos/setup-privileges /vol1/@appcenter/clash-for-f
 
 | 数据 | 文件 | 默认来源 |
 |---|---|---|
-| GeoIP | `geoip.dat` | `MetaCubeX/meta-rules-dat` release |
-| GeoSite | `geosite.dat` | 同上 |
-| Country MMDB | `country.mmdb` | 同上 |
-| ASN | `GeoLite2-ASN.mmdb` | 同上 |
+| GeoIP | `GeoIP.dat` | `MetaCubeX/meta-rules-dat` release |
+| GeoSite | `GeoSite.dat` | 同上 |
+| Country MMDB | `Country.mmdb` | 同上 |
+| ASN | `ASN.mmdb` | 同上 |
 | Smart 模型 | `Model.bin` | `vernesong/mihomo` 的 `LightGBM-Model` release |
 
-- GeoIP / GeoSite 不随 FPK 内置；首次启动或保存配置时会自动补齐。
-- Country、ASN、Smart 模型按需下载。
+- GeoIP / GeoSite / Country MMDB 不随 FPK 内置；首次启动或保存配置时会自动补齐（支持 jsDelivr 多节点与 GitHub 加速自动回退）。
+- ASN（配置包含 `IP-ASN` 规则时自动补齐）、Smart 模型按需下载。
 - 自动更新可设置间隔（小时）；每项可单独编辑更新地址和立即同步。
 - Smart 模型支持标准、中等、大型三个版本，对应 `Model.bin`、`Model-middle.bin`、`Model-large.bin`，下载后统一保存为 `Model.bin`。
 - 同步完成且 Core 正在运行时，应用会自动重启 Core 以加载新数据。

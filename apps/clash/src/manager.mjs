@@ -15,7 +15,7 @@ import { LogHub } from './log-hub.mjs';
 import { redact } from './redact.mjs';
 import { CHANNELS, CoreRepository, channelConfig } from './repository.mjs';
 import { augmentSubscriptionConfig } from './config-template.mjs';
-import { DATASETS, DATASET_KEYS, MODEL_LABELS, MODEL_URLS, datasetDefaults, normalizeDatasetUrls } from './datasets.mjs';
+import { DATASETS, DATASET_KEYS, LEGACY_DATASET_FILENAMES, MODEL_LABELS, MODEL_URLS, datasetDefaults, datasetDownloadCandidates, normalizeDatasetUrls } from './datasets.mjs';
 import { PreparationProgress } from './progress.mjs';
 import { mirrorGithubUrl, normalizeMirror, unmirrorGithubUrl } from './mirror.mjs';
 import { composeRuntimeConfig, configInfo, directProxies, proxyProviders, topLevelValue } from './yaml.mjs';
@@ -60,10 +60,18 @@ const VALIDATE_STEPS = [
   { key: 'verify', label: '校验配置' },
 ];
 
-export function command(binary, args, { timeout = 20000, signal, cwd, input = '' } = {}) {
+const CONFIG_TEST_TIMEOUT = 90000;
+
+export function command(binary, args, { timeout = 20000, signal, cwd, input = '', env } = {}) {
   return new Promise((resolve, reject) => {
     let output = '', timedOut = false, settled = false;
-    const child = spawn(binary, args, { shell: false, cwd, stdio: ['pipe', 'pipe', 'pipe'], signal });
+    const child = spawn(binary, args, {
+      shell: false,
+      cwd,
+      ...(env ? { env: { ...process.env, ...env } } : {}),
+      stdio: ['pipe', 'pipe', 'pipe'],
+      signal,
+    });
     const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeout);
     const collect = data => { output = (output + data.toString()).slice(-VERSION_OUTPUT_MAX); };
     child.stdout.on('data', collect);
@@ -78,7 +86,10 @@ export function command(binary, args, { timeout = 20000, signal, cwd, input = ''
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (timedOut) reject(Error('命令执行超时'));
+      if (timedOut) {
+        const tail = output.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 300);
+        reject(Error(tail ? `命令执行超时（${tail}）` : '命令执行超时'));
+      }
       else if (code !== 0) reject(Error(output.trim() || `命令退出状态 ${code}`));
       else resolve(output.trim());
     });
@@ -493,16 +504,35 @@ export class ClashManager extends EventEmitter {
     return { version, flavor: coreFlavor(output) || entry.channelLabel || 'mihomo' };
   }
 
+  /** Rename legacy lowercase/older dataset filenames to the exact names mihomo expects on Linux. */
+  async migrateGeodataFilenames() {
+    let entries;
+    try { entries = await readdir(this.runtimeDir); } catch { return; }
+    const existing = new Set(entries);
+    for (const [legacy, canonical] of Object.entries(LEGACY_DATASET_FILENAMES)) {
+      if (!existing.has(legacy) || existing.has(canonical)) continue;
+      try {
+        await rename(path.join(this.runtimeDir, legacy), path.join(this.runtimeDir, canonical));
+        existing.delete(legacy);
+        existing.add(canonical);
+      } catch (error) {
+        if (error.code !== 'ENOENT') this.log('warning', `迁移外部数据文件名 ${legacy} -> ${canonical} 失败：${error.message}`);
+      }
+    }
+  }
+
   /** Copy bundled GeoIP/GeoSite data into the private runtime directory once. */
   async ensureGeodata() {
+    await this.migrateGeodataFilenames();
     const files = this.packageMetadata?.geodata?.files;
     if (!files) return;
     let copied = false;
     for (const target of Object.keys(files)) {
+      const canonical = LEGACY_DATASET_FILENAMES[target] || target;
       const source = path.join(this.appRoot, 'cores', 'geo', target);
-      const destination = path.join(this.runtimeDir, target);
+      const destination = path.join(this.runtimeDir, canonical);
       try {
-        const sourceInfo = await stat(source);
+        await stat(source);
         if (await pathExists(destination)) continue;
         await copyFile(source, destination);
         await chmod(destination, 0o644);
@@ -512,16 +542,22 @@ export class ClashManager extends EventEmitter {
     if (copied) this.log('info', '已准备内置 GeoIP / GeoSite 数据');
   }
 
-  async ensureCoreData() {
+  requiredDatasetKeys(source = '') {
+    const required = ['geoip', 'geosite', 'country'];
+    if (source && /\bIP-ASN\b/i.test(String(source))) required.push('asn');
+    if (this.state.channel === 'smart') required.push('model');
+    return required;
+  }
+
+  async ensureCoreData(source = '') {
     if (!this.bootstrapData) return;
-    if (this.dataBootstrapTask) return this.dataBootstrapTask;
-    this.dataBootstrapTask = this.bootstrapCoreData().finally(() => { this.dataBootstrapTask = null; });
+    while (this.dataBootstrapTask) await this.dataBootstrapTask;
+    this.dataBootstrapTask = this.bootstrapCoreData(source).finally(() => { this.dataBootstrapTask = null; });
     return this.dataBootstrapTask;
   }
 
-  async bootstrapCoreData() {
-    const required = ['geoip', 'geosite'];
-    if (this.state.channel === 'smart') required.push('model');
+  async bootstrapCoreData(source = '') {
+    const required = this.requiredDatasetKeys(source);
     const missing = [];
     for (const key of required) {
       const def = DATASETS.find(item => item.key === key);
@@ -540,15 +576,25 @@ export class ClashManager extends EventEmitter {
     }
   }
 
-  async testConfig(entry) {
+  async runConfigTest(entry, configPath, source = '') {
     await this.ensureGeodata();
-    await this.ensureCoreData();
+    await this.ensureCoreData(source);
     this.preparation.step('verify', '正在使用 mihomo -t 校验配置');
     try {
-      await this.run(entry.path, ['-t', '-d', this.runtimeDir, '-f', this.runtimeConfigPath], { timeout: 25000 });
+      await this.run(entry.path, ['-t', '-d', this.runtimeDir, '-f', configPath], {
+        timeout: CONFIG_TEST_TIMEOUT,
+        cwd: this.runtimeDir,
+        env: { HOME: this.runtimeDir, SAFE_PATHS: this.runtimeDir },
+      });
     } catch (error) {
+      if (error instanceof AppError) throw error;
       fail(`配置校验失败：${redact(error.message, [this.state.controllerSecret]).split('\n').slice(-4).join(' ').slice(0, 600)}`);
     }
+  }
+
+  async testConfig(entry, { source = '' } = {}) {
+    const effectiveSource = source || (await this.config.readActive().catch(() => null))?.source || '';
+    await this.runConfigTest(entry, this.runtimeConfigPath, effectiveSource);
   }
 
   async assertPortsFree(info) {
@@ -638,7 +684,7 @@ export class ClashManager extends EventEmitter {
     await this.assertPortsFree(info);
     await this.config.writeRuntime(this.runtimeConfigPath, await this.runtimeOptions(), active.source);
     await this.applyCoreCapabilities(entry.path, { password, user });
-    await this.testConfig(entry);
+    await this.testConfig(entry, { source: active.source });
     await removePath(this.socketPath).catch(() => {});
     this.stoppingIntent = false;
     this.preparation.step('launch', '正在启动内核进程');
@@ -1826,7 +1872,7 @@ export class ClashManager extends EventEmitter {
           await this.config.writeRuntime(this.runtimeConfigPath, await this.runtimeOptions(), source);
           const entry = await this.requireActiveEntry();
           await this.applyCoreCapabilities(entry.path, { password, user });
-          await this.testConfig(entry);
+          await this.testConfig(entry, { source });
         }
       } catch (error) {
         await this.config.rollbackDefault(saved);
@@ -1885,8 +1931,6 @@ export class ClashManager extends EventEmitter {
 
   async validateConfig(source, { kind = 'default' } = {}) {
     return this.withPreparation('校验配置', VALIDATE_STEPS, async () => {
-      await this.ensureGeodata();
-      await this.ensureCoreData();
       const runtimePath = path.join(this.runtimeDir, 'validate.yaml');
       try {
         const candidate = kind === 'subscription' ? augmentSubscriptionConfig(source).source : source;
@@ -1894,8 +1938,7 @@ export class ClashManager extends EventEmitter {
         const content = composeRuntimeConfig(candidate, { socketPath: this.socketPath, ...options });
         await atomicWrite(runtimePath, content, 0o600);
         const entry = await this.requireActiveEntry();
-        this.preparation.step('verify', '正在使用 mihomo -t 校验配置');
-        await this.run(entry.path, ['-t', '-d', this.runtimeDir, '-f', runtimePath], { timeout: 25000 });
+        await this.runConfigTest(entry, runtimePath, candidate);
         return { ok: true, info: this.effectiveInfo(configInfo(candidate)) };
       } catch (error) {
         if (error instanceof AppError) throw error;
@@ -1953,7 +1996,7 @@ export class ClashManager extends EventEmitter {
             this.preparation.step('launch', '正在校验恢复后的配置');
             await this.config.writeRuntime(this.runtimeConfigPath, await this.runtimeOptions(), restored.source);
             const entry = await this.requireActiveEntry();
-            await this.testConfig(entry);
+            await this.testConfig(entry, { source: restored.source });
           }
         } catch (error) {
           await this.config.rollbackDefault(restored);
@@ -1991,7 +2034,7 @@ export class ClashManager extends EventEmitter {
             await this.config.writeRuntime(this.runtimeConfigPath, await this.runtimeOptions(), def.source);
             const entry = await this.requireActiveEntry();
             await this.applyCoreCapabilities(entry.path);
-            await this.testConfig(entry);
+            await this.testConfig(entry, { source: def.source });
           }
         } catch (error) {
           await this.config.rollbackActive(previousMeta);
@@ -2064,7 +2107,7 @@ export class ClashManager extends EventEmitter {
             await this.config.writeRuntime(this.runtimeConfigPath, await this.runtimeOptions(), augmented.source);
             const entry = await this.requireActiveEntry();
             await this.applyCoreCapabilities(entry.path);
-            await this.testConfig(entry);
+            await this.testConfig(entry, { source: augmented.source });
           }
         } catch (error) {
           await this.config.restoreSubscriptionRaw(id, previousText, previousSnapshot);
@@ -2104,7 +2147,7 @@ export class ClashManager extends EventEmitter {
             await this.config.writeRuntime(this.runtimeConfigPath, await this.runtimeOptions(), augmented.source);
             const entry = await this.requireActiveEntry();
             await this.applyCoreCapabilities(entry.path);
-            await this.testConfig(entry);
+            await this.testConfig(entry, { source: augmented.source });
           }
         } catch (error) {
           await this.config.rollbackActive(previousMeta);
@@ -2150,7 +2193,7 @@ export class ClashManager extends EventEmitter {
               await this.config.writeRuntime(this.runtimeConfigPath, await this.runtimeOptions(), augmented.source);
               const entry = await this.requireActiveEntry();
               await this.applyCoreCapabilities(entry.path);
-              await this.testConfig(entry);
+              await this.testConfig(entry, { source: augmented.source });
             }
           } catch (error) {
             await this.config.restoreSubscriptionRaw(item.id, saved.previousText, saved.previousSnapshot);
@@ -2203,8 +2246,8 @@ export class ClashManager extends EventEmitter {
 
   /** Required datasets that the first start would still have to download. */
   async dataReadiness() {
-    const required = ['geoip', 'geosite'];
-    if (this.state.channel === 'smart') required.push('model');
+    await this.migrateGeodataFilenames();
+    const required = this.requiredDatasetKeys();
     const missing = [];
     for (const key of required) {
       const def = DATASETS.find(item => item.key === key);
@@ -2292,23 +2335,53 @@ export class ClashManager extends EventEmitter {
     try { parsed = new URL(url); } catch { fail('数据更新地址无效'); }
     if (!['http:', 'https:'].includes(parsed.protocol)) fail('数据更新地址必须是 HTTP/HTTPS');
     if (this.preparation.has('download')) this.preparation.step('download', `正在下载${def.name}`);
-    const response = await this.githubFetcher(parsed.href, { redirect: 'follow', cache: 'no-store', signal: AbortSignal.timeout(120000), headers: { 'user-agent': 'fnos-clash-manager' } });
-    if (!response.ok) fail(`数据下载失败：HTTP ${response.status}`, 502);
-    const expected = Number(response.headers?.get?.('content-length')) || 0;
-    const chunks = [];
-    let size = 0;
-    this.preparation.bytes(0, expected);
-    for await (const chunk of response.body) {
-      size += chunk.length;
-      if (size > 128 * 1024 * 1024) fail('数据文件超过 128 MiB 限制');
-      chunks.push(Buffer.from(chunk));
-      this.preparation.bytes(size, expected);
+    const candidates = datasetDownloadCandidates(parsed.href);
+    let buffer = null;
+    let lastError = null;
+    for (const [index, candidate] of candidates.entries()) {
+      this.preparation.bytes(0, 0);
+      try {
+        const response = await this.githubFetcher(candidate, {
+          redirect: 'follow',
+          cache: 'no-store',
+          signal: AbortSignal.timeout(candidates.length > 1 ? 45000 : 120000),
+          headers: { 'user-agent': 'fnos-clash-manager' },
+        });
+        if (!response.ok || !response.body) {
+          await response.body?.cancel?.().catch(() => {});
+          fail(`数据下载失败：HTTP ${response.status}`, 502);
+        }
+        const contentType = String(response.headers?.get?.('content-type') || '');
+        if (/text\/html/i.test(contentType)) {
+          await response.body?.cancel?.().catch(() => {});
+          fail('数据下载返回 HTML 页面而非数据文件', 502);
+        }
+        const expected = Number(response.headers?.get?.('content-length')) || 0;
+        const chunks = [];
+        let size = 0;
+        this.preparation.bytes(0, expected);
+        for await (const chunk of response.body) {
+          size += chunk.length;
+          if (size > 128 * 1024 * 1024) fail('数据文件超过 128 MiB 限制');
+          chunks.push(Buffer.from(chunk));
+          this.preparation.bytes(size, expected);
+        }
+        if (!size) fail('数据文件为空');
+        buffer = Buffer.concat(chunks);
+        break;
+      } catch (error) {
+        lastError = error;
+        if (index + 1 < candidates.length) {
+          this.log('warning', `外部数据 ${def.name} 主源下载失败（${error.message}），尝试备用源`);
+        }
+      }
     }
-    if (!size) fail('数据文件为空');
+    if (!buffer) throw lastError;
+    const size = buffer.length;
     await ensureDir(this.runtimeDir, 0o700);
     const destination = path.join(this.runtimeDir, def.filename);
     const temporary = `${destination}.tmp-${process.pid}`;
-    await writeFile(temporary, Buffer.concat(chunks), { mode: 0o644 });
+    await writeFile(temporary, buffer, { mode: 0o644 });
     await rename(temporary, destination);
     this.state.dataUpdatedAt[def.key] = new Date(this.now()).toISOString();
     await this.saveState();
