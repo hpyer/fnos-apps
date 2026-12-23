@@ -461,17 +461,26 @@ test('旧版小写或 GeoLite2-ASN 外部数据文件名自动迁移为 mihomo �
 
 test('GitHub 加速地址返回 403 时回退直连', async t => {
   const { manager } = await setup(t);
-  manager.state.githubMirror = 'https://ghfast.top/';
+  manager.state.githubMirror = 'https://ghproxy.io/';
   const seen = [];
   manager.fetcher = async url => {
     seen.push(url);
-    return url.startsWith('https://ghfast.top/')
+    return url.startsWith('https://ghproxy.io/')
       ? { status: 403, body: { cancel() {} } }
       : { status: 200, body: null };
   };
   const response = await manager.githubFetcher('https://github.com/a/b', {});
   assert.equal(response.status, 200);
-  assert.deepEqual(seen, ['https://ghfast.top/https://github.com/a/b', 'https://github.com/a/b']);
+  assert.deepEqual(seen, ['https://ghproxy.io/https://github.com/a/b', 'https://github.com/a/b']);
+});
+
+test('旧版已停用的 ghfast.top 加速地址启动时自动迁移为 ghproxy.io', async t => {
+  const { manager, root } = await setup(t);
+  await writeFile(path.join(root, 'state.json'), JSON.stringify({ githubMirror: 'https://ghfast.top/' }));
+  await manager.init();
+  assert.equal(manager.state.githubMirror, 'https://ghproxy.io/');
+  const persisted = JSON.parse(await readFile(path.join(root, 'state.json'), 'utf8'));
+  assert.equal(persisted.githubMirror, 'https://ghproxy.io/');
 });
 
 test('外部数据设置与同步写入运行时目录', async t => {

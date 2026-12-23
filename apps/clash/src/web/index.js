@@ -9,7 +9,7 @@ import {
 const BASE = '/app/clash-for-fnos';
 const $ = id => document.getElementById(id);
 const LOG_LEVELS = { debug: 0, info: 1, warning: 2, error: 3 };
-const GITHUB_MIRROR_PRESETS = ['https://ghfast.top/', 'https://ghproxy.net/'];
+const GITHUB_MIRROR_PRESETS = ['https://ghproxy.io/', 'https://ghproxy.net/'];
 const state = {
   status: null,
   proxies: null,
@@ -1536,7 +1536,7 @@ function mirrorWithSlash(value) {
 function setGithubMirrorControl(value) {
   const select = $('set-github-mirror-select');
   const input = $('set-github-mirror');
-  const text = String(value ?? 'https://ghfast.top/').trim();
+  const text = String(value ?? 'https://ghproxy.io/').trim();
   const normalized = mirrorWithSlash(text);
   if (GITHUB_MIRROR_PRESETS.includes(normalized)) {
     select.value = normalized;

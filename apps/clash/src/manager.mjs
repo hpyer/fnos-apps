@@ -30,6 +30,8 @@ const MAX_RESTART_ATTEMPTS = 5;
 const AVAILABLE_TTL = 12 * 60 * 60 * 1000;
 const CORE_LEVELS = new Set(['debug', 'info', 'warning', 'error', 'silent']);
 const DEFAULT_USER_AGENT_SUFFIX = 'clash.meta; clash';
+const DEFAULT_GITHUB_MIRROR = 'https://ghproxy.io/';
+const LEGACY_GITHUB_MIRROR_HOSTS = new Set(['ghfast.top']);
 const USER_AGENT_SUFFIX_MAX = 200;
 
 /** The custom part after the generated "Mihomo/...; ClashForFNOS/..." prefix. */
@@ -159,7 +161,7 @@ export class ClashManager extends EventEmitter {
       autoStart: true, autoRestart: true, logLevel: 'info', logRetentionDays: 30, channel: 'metacubex-stable', controllerSecret: '',
       mode: 'rule', tunEnabled: false,
       mixedPort: 7890, httpPort: 0, socksPort: 0, allowLan: false, networkManaged: true, autoSystemProxy: false,
-      githubMirror: 'https://ghfast.top/',
+      githubMirror: DEFAULT_GITHUB_MIRROR,
       delayIntervalMinutes: 30, delayTestUrl: 'https://www.gstatic.com/generate_204', delayConcurrency: 5, unifiedDelay: true, tcpConcurrent: true,
       userAgentSuffix: DEFAULT_USER_AGENT_SUFFIX,
       dataAutoUpdate: false, dataIntervalHours: 24, dataModel: 'standard', dataUrls: datasetDefaults(), dataUpdatedAt: {},
@@ -295,13 +297,19 @@ export class ClashManager extends EventEmitter {
     this.state.dataUrls = normalizeDatasetUrls(this.state.dataUrls);
     this.state.dataUpdatedAt = this.state.dataUpdatedAt && typeof this.state.dataUpdatedAt === 'object' ? this.state.dataUpdatedAt : {};
     if (!Object.hasOwn(MODEL_URLS, this.state.dataModel)) this.state.dataModel = 'standard';
-    if (!normalizeMirror(this.state.githubMirror)) this.state.githubMirror = 'https://ghfast.top/';
+    let stateChanged = false;
+    const normalizedMirror = normalizeMirror(this.state.githubMirror);
+    if (!normalizedMirror) {
+      this.state.githubMirror = DEFAULT_GITHUB_MIRROR;
+    } else if (LEGACY_GITHUB_MIRROR_HOSTS.has(new URL(normalizedMirror).hostname)) {
+      this.state.githubMirror = DEFAULT_GITHUB_MIRROR;
+      stateChanged = true;
+    }
     if (!Number.isInteger(this.state.delayIntervalMinutes) || this.state.delayIntervalMinutes < 0 || this.state.delayIntervalMinutes > 1440) this.state.delayIntervalMinutes = 30;
     if (!Number.isInteger(this.state.delayConcurrency) || this.state.delayConcurrency < 1 || this.state.delayConcurrency > 20) this.state.delayConcurrency = 5;
     if (!Number.isInteger(this.state.logRetentionDays) || this.state.logRetentionDays < 1 || this.state.logRetentionDays > 365) this.state.logRetentionDays = 30;
     this.logs.setRetentionDays(this.state.logRetentionDays);
     await this.logs.pruneOlderThan(this.state.logRetentionDays).catch(() => {});
-    let stateChanged = false;
     if (!/^[a-f0-9]{48}$/.test(this.state.controllerSecret || '')) {
       this.state.controllerSecret = randomSecret(24);
       stateChanged = true;

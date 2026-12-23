@@ -22,7 +22,7 @@ function isGithub(url) {
   try { return GITHUB_HOSTS.has(new URL(url).hostname); } catch { return false; }
 }
 
-/** Prefix a GitHub URL with the configured mirror, e.g. https://ghfast.top/https://github.com/... */
+/** Prefix a GitHub URL with the configured mirror, e.g. https://ghproxy.io/https://github.com/... */
 export function mirrorGithubUrl(url, mirror) {
   const value = String(url || '');
   const prefix = normalizeMirror(mirror);

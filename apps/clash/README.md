@@ -86,7 +86,7 @@ sudo /usr/local/lib/clash-for-fnos/setup-privileges /vol1/@appcenter/clash-for-f
 - **定时测速**：间隔 `0` 表示关闭，默认 30 分钟；测速网址可修改；并发数限制 1–20。
 - **统一延迟测速**：对应 mihomo `unified-delay`。
 - **TCP 并发连接**：对应 mihomo `tcp-concurrent`。
-- **GitHub 加速**：可从 `https://ghfast.top`、`https://ghproxy.net` 中选择，也可手动输入自定义地址（留空则直连）；保存后对所有 GitHub 资源请求生效，加速地址失败时自动回退直连。
+- **GitHub 加速**：可从 `https://ghproxy.io`、`https://ghproxy.net` 中选择，也可手动输入自定义地址（留空则直连）；保存后对所有 GitHub 资源请求生效，加速地址失败时自动回退直连。
 - **User-Agent**：前半部分由系统按当前内核版本和应用版本生成（如 `Mihomo/v1.19.34; ClashForFNOS/v1.0.1`），设置页只读展示；后半部分可自定义，默认 `clash.meta; clash`，拼接时自动补 `; `。最终值应用于订阅下载、数据下载、Core 版本检查/下载和应用更新检查的所有出站请求。
 - **日志级别**、**日志保存天数**和**更新渠道**：日志级别同时影响 Core 与界面；日志保存天数默认 30 天（范围 1–365 天），启动、修改设置与定时任务会自动清理过期日志；渠道包括稳定版、测试版和 Smart 版。
 
