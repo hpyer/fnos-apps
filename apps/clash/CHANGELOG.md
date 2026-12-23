@@ -1,3 +1,9 @@
+## [1.3.4]
+
+### Fixed
+
+- 将已停用的 GitHub 加速默认域名 `https://ghfast.top` 替换为 `https://ghproxy.io`，并在启动初始化时自动将旧配置中的 `ghfast.top` 迁移为 `https://ghproxy.io`。
+
 ## [1.3.3]
 
 ### Changed
