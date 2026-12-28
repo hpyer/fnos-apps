@@ -6,11 +6,24 @@
   "scripts": {
     "dev": "node dev.mjs",
     "build": "node build.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "go test ../../packages/go/... ./..."
   },
   "dependencies": {
     "@fnos/version-check": "workspace:*",
     "@fnos/toast": "workspace:*"
   },
-  "fnos": { "versionFile": "app/version" }
+  "fnos": {
+    "versionFile": "app/version",
+    "archPrune": {
+      "x86": [
+        "app/bin/arm64"
+      ],
+      "arm": [
+        "app/bin/x64"
+      ]
+    },
+    "nativeModules": [
+      "app/bin/{arch}/nginx-manager"
+    ]
+  }
 }

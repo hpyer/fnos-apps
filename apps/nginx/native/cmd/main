@@ -1,8 +1,13 @@
 #!/bin/bash
 set -eu
-export PATH="/var/apps/nodejs_v24/target/bin:${PATH}"
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
 PID_FILE="${TRIM_PKGVAR}/manager.pid"
-ENTRY="${TRIM_APPDEST}/main.mjs"
+case "$(uname -m)" in
+  x86_64|amd64) ARCH_DIR="x64" ;;
+  aarch64|arm64) ARCH_DIR="arm64" ;;
+  *) echo "不支持的系统架构：$(uname -m)" >&2; exit 1 ;;
+esac
+ENTRY="${TRIM_APPDEST}/bin/${ARCH_DIR}/nginx-manager"
 SHARE_PATH="${TRIM_DATA_SHARE_PATHS:-}"
 SHARE_PATH="${SHARE_PATH%%:*}"
 if [ -z "$SHARE_PATH" ]; then
@@ -31,7 +36,7 @@ case "${1:-}" in
     if [ -f "${TRIM_PKGVAR}/manager.log" ] && [ ! -e "$SHARE_PATH/logs/manager.log" ]; then
       mv "${TRIM_PKGVAR}/manager.log" "$SHARE_PATH/logs/manager.log"
     fi
-    nohup node "$ENTRY" >>"$SHARE_PATH/logs/manager.log" 2>&1 9>&- &
+    nohup "$ENTRY" >>"$SHARE_PATH/logs/manager.log" 2>&1 9>&- &
     echo "$!" > "$PID_FILE"
     for i in {1..30}; do
       kill -0 "$(cat "$PID_FILE")" 2>/dev/null || exit 1
