@@ -9,3 +9,4 @@
 应用采用 `run-as=package`。管理服务与 Nginx master/worker 均以 `nginx_for_fnos` 运行，直接监听的 TCP 端口应为 1024–65535。管理 Unix Socket 使用 0660 权限，经统一网关提供管理员访问；同 UID 的 Nginx worker 也能连接此 Socket，因此它不是 worker 与管理服务之间的隔离边界。管理员鉴权依赖 fnOS 网关注入的身份头及 Socket 的本地访问控制，须在实机检查 Socket 所有者、组和网关访问权限。证书文件、站点目录及通知文件由用户授权给应用账户。旧版 root 所有的数据可能阻止包用户启动或迁移，不能由应用自行提权修复。
 
 - 首次升级迁移旧 `@appdata` 的配置、站点、版本与日志；同名目标不覆盖。主配置仅在不存在时生成，后续保留手工修改，并在迁移时更新旧目录路径、移除旧版生成的 `user` 指令、补齐缺少的五类 HTTP 临时目录设置。校验前会创建应用用户可写的临时目录。所有 Nginx 启动与校验命令使用 `-e` 指定应用共享目录的初始错误日志。
+- 卸载向导（`wizard/uninstall`）统一使用 `wizard_delete_data` 字段，默认值 `keep`。只有用户明确选择 `delete` 时，`cmd/uninstall_callback` 才会对 `${TRIM_PKGVAR}` 执行 `readlink -f` 路径与白名单校验并删除 `/vol*/@appdata/nginx-for-fnos`；缺失、未知值、符号链接越界或重复调用均按保留或幂等跳过处理。应用共享目录 `/vol*/@appshare/nginx-for-fnos` 及用户授权目录不在自动清理范围内。

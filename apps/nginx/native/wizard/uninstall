@@ -1,0 +1,21 @@
+[
+  {
+    "stepTitle": "数据清理",
+    "items": [
+      {
+        "type": "radio",
+        "field": "wizard_delete_data",
+        "label": "应用数据",
+        "initValue": "keep",
+        "options": [
+          { "label": "保留应用状态与运行副本", "value": "keep" },
+          { "label": "删除全部应用数据（不可恢复）", "value": "delete" }
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "默认保留 /vol*/@appdata/nginx-for-fnos 下的状态记录与受校验运行副本；选择“删除全部应用数据”后，卸载回调会删除该应用专属数据目录且不可恢复。应用共享目录 /vol*/@appshare/nginx-for-fnos（主配置、站点、已下载版本与日志）以及用户授权目录不会自动删除。"
+      }
+    ]
+  }
+]

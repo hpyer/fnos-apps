@@ -1,2 +1,51 @@
 #!/bin/sh
+set -eu
+# wizard_delete_data defaults to keep; only an explicit delete choice removes data.
+action="${wizard_delete_data:-keep}"
+case "$action" in
+  delete|true|1) ;;
+  *) echo '保留 Nginx 应用数据'; exit 0 ;;
+esac
+
+data="${TRIM_PKGVAR:-}"
+if [ -z "$data" ]; then
+  echo '未找到应用数据目录，跳过清理' >&2
+  exit 0
+fi
+if [ ! -e "$data" ] && [ ! -L "$data" ]; then
+  echo 'Nginx 应用数据目录已不存在，无需清理'
+  exit 0
+fi
+
+canonical=$(readlink -f "$data" 2>/dev/null || true)
+if [ -z "$canonical" ]; then
+  echo '应用数据目录无法解析，拒绝清理' >&2
+  exit 0
+fi
+
+case "$canonical" in
+  /vol*/@appdata/nginx-for-fnos|/vol*/@appdata/nginx-for-fnos/var|/vol*/@appcenter/nginx-for-fnos/var|/var/apps/nginx-for-fnos/var) ;;
+  *) echo "拒绝清理非应用数据路径：$canonical" >&2; exit 0 ;;
+esac
+
+case "$canonical" in
+  /|/var|/vol*/@appdata|/vol*/@appshare|/vol*/@appshare/*)
+    echo "拒绝清理危险或共享路径：$canonical" >&2
+    exit 0
+    ;;
+esac
+
+case "$canonical" in
+  /vol*/@appdata/nginx-for-fnos/var)
+    app_dir=$(dirname -- "$canonical")
+    rm -rf -- "$app_dir"
+    ;;
+  *)
+    rm -rf -- "$canonical"
+    ;;
+esac
+if [ "$data" != "$canonical" ] && [ -L "$data" ]; then
+  rm -f -- "$data" 2>/dev/null || true
+fi
+echo '已删除 Nginx 应用数据'
 exit 0

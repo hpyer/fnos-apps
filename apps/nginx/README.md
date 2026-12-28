@@ -34,4 +34,12 @@ pnpm run pack nginx --arch x86
 
 尚未提供动态模块打包、证书自动申请或续期。官方软件包的索引通过 HTTPS 获取，下载的 `.deb` 与该索引中的 SHA256 对照；当前版本尚未校验仓库 GPG 签名。配置文件中的上游地址应使用 NAS 可访问的已映射端口，不能直接依赖 Docker 网络内部的容器名。
 
+## 卸载与数据清理
+
+卸载向导提供「保留应用状态与运行副本（默认）/删除全部应用数据（不可恢复）」选项：
+
+- **默认保留**：完整保留 `${TRIM_PKGVAR}`（`/vol*/@appdata/nginx-for-fnos`）下的状态文件、可信校验记录和受校验执行副本，以及应用共享目录中的所有文件。
+- **选择删除全部应用数据**：仅删除应用专属数据目录 `/vol*/@appdata/nginx-for-fnos`（包含 `state.json`、`runtime-versions/`、PID/锁文件与临时目录），并在清理前校验规范化路径与符号链接边界。
+- **始终保留（不自动删除）**：应用共享目录 `/vol*/@appshare/nginx-for-fnos`（含 `nginx.conf`、`sites/`、`versions/`、`logs/`、`temp/`）以及用户授权给 `nginx_for_fnos` 的站点静态目录、证书文件和通知文件；如需清理请手动在文件管理中删除。
+
 [架构说明](docs/architecture.md) · [实机验收](docs/acceptance.md)
