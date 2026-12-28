@@ -1,6 +1,6 @@
 # Dnsmasq fnOS 验收清单
 
-- [ ] x86_64 和 arm64 FPK 中只包含对应架构的 dnsmasq 二进制，版本和 SHA-256 已记录。
+- [ ] x86_64 和 arm64 FPK 中只包含对应架构的 `dnsmasq` 与 `dnsmasq-manager` 二进制，版本和 SHA-256 已记录，且不依赖 `nodejs_v24`（升级或停止 `nodejs_v24` 时不影响 dnsmasq 运行）。
 - [ ] 概览页显示 dnsmasq 版本；启动前后显示正确，诊断中的版本与二进制路径一致。
 - [ ] 安装后 helper 为 root 所有、不可写，sudoers 只允许 `dnsmasq-caps apply`。
 - [ ] 安装脚本以应用用户执行时，首次启动显示可操作的 53 端口权限提示；输入管理员密码完成初始化后可直接启动，刷新后不再要求授权。
