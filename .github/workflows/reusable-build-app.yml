@@ -69,6 +69,10 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Build application
