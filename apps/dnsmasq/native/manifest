@@ -10,5 +10,4 @@ desktop_uidir = ui
 desktop_applaunchname = dnsmasq-for-fnos.Application
 checkport = false
 micro_app = true
-install_dep_apps = nodejs_v24
 os_min_version = 1.1.3100
