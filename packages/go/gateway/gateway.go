@@ -20,7 +20,34 @@ const (
 	DefaultCSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
 )
 
-var digitsOnly = regexp.MustCompile(`^\d+$`)
+var (
+	digitsOnly = regexp.MustCompile(`^\d+$`)
+	loginUser  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,31}$`)
+)
+
+// GatewayUser resolves the authoritative fnOS login username from gateway headers,
+// falling back to /etc/passwd lookup by X-Trim-Userid only when the header is missing.
+func GatewayUser(r *http.Request) string {
+	header := r.Header.Get("X-Trim-Username")
+	if len(header) > 64 {
+		header = header[:64]
+	}
+	if loginUser.MatchString(header) {
+		return header
+	}
+	uid := r.Header.Get("X-Trim-Userid")
+	if digitsOnly.MatchString(uid) {
+		if raw, err := os.ReadFile("/etc/passwd"); err == nil {
+			for _, line := range strings.Split(string(raw), "\n") {
+				fields := strings.Split(line, ":")
+				if len(fields) >= 3 && fields[2] == uid && loginUser.MatchString(fields[0]) {
+					return fields[0]
+				}
+			}
+		}
+	}
+	return header
+}
 
 // StaticContentTypes maps standard frontend asset filenames to HTTP Content-Type values.
 var StaticContentTypes = map[string]string{
