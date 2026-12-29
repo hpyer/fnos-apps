@@ -812,8 +812,9 @@ function renderProxies() {
   const search = proxySearch();
   const hint = $('proxy-mode-hint');
 
+  const totalNodes = providers.reduce((sum, item) => sum + item.count, 0) + localNodes.length;
   $('proxy-summary').textContent = data
-    ? `${providers.length} 个提供商 · ${providers.reduce((sum, item) => sum + item.count, 0) + localNodes.length} 个节点 · ${groups.length} 个策略组`
+    ? [providers.length ? `${providers.length} 个提供商` : '', `${totalNodes} 个节点`, `${groups.length} 个策略组`].filter(Boolean).join(' · ')
     : '—';
   $('delay-all').disabled = !running;
   $('toggle-providers').disabled = !providers.length;
@@ -835,17 +836,20 @@ function renderProxies() {
   } else hint.hidden = true;
 
   if (!data) {
+    $('providers-card').hidden = true;
     $('local-nodes-card').hidden = true;
-    $('node-providers').replaceChildren(node('p', running ? '正在读取节点…' : 'Core 运行后加载节点', 'empty'));
+    $('node-providers').replaceChildren();
     $('group-list').replaceChildren(node('p', running ? '正在读取策略组…' : 'Core 运行后加载策略组', 'empty'));
     return;
   }
 
-  const providerNodes = providers.map(provider => providerCard(provider, search)).filter(Boolean);
-  const providerEmpty = localNodes.length
-    ? '未配置 proxy-providers，节点见下方「配置节点」'
-    : '未配置 proxy-providers';
-  $('node-providers').replaceChildren(...(providerNodes.length ? providerNodes : [node('p', search ? '没有匹配的提供商' : providerEmpty, 'empty')]));
+  $('providers-card').hidden = providers.length === 0;
+  if (providers.length) {
+    const providerNodes = providers.map(provider => providerCard(provider, search)).filter(Boolean);
+    $('node-providers').replaceChildren(...(providerNodes.length ? providerNodes : [node('p', '没有匹配的提供商', 'empty')]));
+  } else {
+    $('node-providers').replaceChildren();
+  }
 
   $('local-nodes-card').hidden = localNodes.length === 0;
   $('local-nodes-card').classList.toggle('is-open', state.localNodesOpen);
