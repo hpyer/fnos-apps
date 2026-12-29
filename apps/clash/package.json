@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node dev.mjs",
     "build": "node build.mjs",
-    "test": "node --test test/format.test.mjs test/lifecycle.test.mjs && go test ../../packages/go/... ./..."
+    "test": "node --test test/format.test.mjs test/rules.test.mjs test/lifecycle.test.mjs && go test ../../packages/go/... ./..."
   },
   "dependencies": {
     "@fnos/privilege": "workspace:*",

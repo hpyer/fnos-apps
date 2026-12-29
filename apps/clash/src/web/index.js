@@ -5,6 +5,10 @@ import {
   changeText, configKindLabel, connectionTarget, delayLevel, delayText, formatBytes, formatClock,
   formatDateTime, formatDuration, formatTime, heatLevel, levelLabel, modeLabel, truncate,
 } from './format.mjs';
+import {
+  BUILTIN_POLICIES, RULE_TYPE_GROUPS, RULE_TYPES, formatHitCount, formatRuleCount,
+  getRuleTypeMeta, moveItem, policyKind, policyLabel, ruleText, validateRulePayload,
+} from './rules.mjs';
 
 const BASE = '/app/clash-for-fnos';
 const $ = id => document.getElementById(id);
@@ -14,6 +18,10 @@ const state = {
   status: null,
   proxies: null,
   connections: { connections: [], uploadTotal: 0, downloadTotal: 0 },
+  rulesData: null,
+  runtimeRules: null,
+  editingRuleId: '',
+  rulesSaving: false,
   logs: [],
   view: 'overview',
   configLoaded: false,
@@ -159,6 +167,7 @@ function showView(view) {
   if (view === 'proxies') refreshProxies();
   if (view === 'connections') refreshConnections();
   if (view === 'config') ensureConfig();
+  if (view === 'rules') refreshRules();
   if (view === 'logs') { renderLogStats(); if (!state.logs.length) refreshLogs(); scheduleLogRender(); }
   if (view === 'settings') { renderSettingsForm(true); renderCoreVersions(); renderJob(); refreshData().catch(() => {}); }
   if (view === 'overview') refreshStats();
@@ -501,6 +510,7 @@ async function refreshStatus() {
       state.proxies = null;
       state.initializedProxies = false;
       state.connections = { connections: [], uploadTotal: 0, downloadTotal: 0 };
+      state.runtimeRules = null;
     }
     state.status = status;
     if (status.logs) {
@@ -526,6 +536,10 @@ async function refreshStatus() {
     renderJob();
     handleJobTransition(status.job);
     if (runningBefore !== state.coreRunning && state.view === 'overview') refreshStats();
+    if (state.view === 'rules') {
+      renderRulesModeHint();
+      if (runningBefore !== state.coreRunning) refreshRuntimeRules();
+    }
   } catch (error) {
     $('side-dot').className = 'dot error';
     $('side-state').textContent = '连接失败';
@@ -1332,6 +1346,7 @@ async function runSourceAction(action, body, message, reloadConfig = false) {
     if (reloadConfig) {
       await ensureConfig(true);
       if (state.view === 'proxies') refreshProxies();
+      if (state.view === 'rules') refreshRules();
     }
   }
   return result;
@@ -1371,6 +1386,405 @@ function wireSubscriptions() {
       $('subscription-dialog').close();
       await refreshStatus();
     }
+  });
+}
+
+/* ------------------------------------------------------------------- rules */
+
+let ruleVirtual = null;
+
+function renderRulesModeHint() {
+  const hint = $('rules-mode-hint');
+  const mode = state.status?.core?.mode || state.rulesData?.mode || 'rule';
+  if (mode === 'global' || mode === 'direct') {
+    hint.textContent = `当前为${modeLabel(mode)}模式，规则不参与分流；切换回「规则」模式后生效。`;
+    hint.hidden = false;
+  } else {
+    hint.hidden = true;
+  }
+}
+
+function customRulePayloadList() {
+  return (state.rulesData?.rules || []).map(item => ({
+    id: item.id,
+    type: item.type,
+    payload: item.payload,
+    policy: item.policy,
+    noResolve: item.noResolve === true,
+    enabled: item.enabled === true,
+  }));
+}
+
+function renderCustomRules() {
+  const list = $('custom-rule-list');
+  const rules = state.rulesData?.rules || [];
+  const busy = state.rulesSaving;
+  $('add-rule').disabled = busy;
+  if (!rules.length) {
+    list.replaceChildren(node('p', '暂无自定义规则，点击右上角「新建规则」添加。', 'empty'));
+    return;
+  }
+  const rows = rules.map((item, index) => {
+    const row = node('div', '', `custom-rule-row${item.enabled ? '' : ' is-disabled'}${item.enabled && !item.effective ? ' is-ineffective' : ''}`);
+
+    const toggleWrap = node('label', '', 'switch mini');
+    const toggleInput = document.createElement('input');
+    toggleInput.type = 'checkbox';
+    toggleInput.checked = item.enabled === true;
+    toggleInput.disabled = busy;
+    toggleInput.setAttribute('aria-label', `${item.enabled ? '停用' : '启用'}规则 ${ruleText(item)}`);
+    toggleInput.addEventListener('change', () => {
+      const next = customRulePayloadList();
+      next[index].enabled = toggleInput.checked;
+      saveRules(next, toggleInput.checked ? '规则已启用' : '规则已停用');
+    });
+    toggleWrap.append(toggleInput, document.createElement('i'));
+
+    const idxEl = node('span', String(index + 1), 'custom-rule-index');
+    const main = node('div', '', 'custom-rule-main');
+    const top = node('div', '', 'custom-rule-top');
+    top.append(node('span', item.type, 'rule-type-tag'));
+    const payloadEl = node('span', item.payload, 'custom-rule-payload');
+    payloadEl.title = item.payload;
+    top.append(payloadEl);
+    if (item.noResolve) top.append(node('span', 'no-resolve', 'rule-flag'));
+    main.append(top);
+
+    const meta = node('div', '', 'custom-rule-meta');
+    const policyEl = node('span', policyLabel(item.policy), `rule-policy-tag is-${policyKind(item.policy)}`);
+    policyEl.title = item.policy;
+    meta.append(policyEl);
+    if (item.enabled && !item.effective) {
+      const reason = item.issue || '当前配置中不包含该规则依赖的策略组或规则集';
+      const warn = node('span', '未生效', 'badge warn is-tip');
+      warn.title = reason;
+      warn.setAttribute('aria-label', `未生效：${reason}`);
+      warn.addEventListener('click', () => notify(reason, 'warning', 4000));
+      meta.append(warn);
+    } else if (!item.enabled) {
+      meta.append(node('span', '已停用', 'badge'));
+    }
+    main.append(meta);
+
+    const actions = node('div', '', 'custom-rule-actions');
+    actions.append(
+      button('上移', {
+        disabled: busy || index === 0,
+        title: '上移一条（提高匹配优先级）',
+        onClick: () => saveRules(moveItem(customRulePayloadList(), index, index - 1), '已调整规则顺序'),
+      }),
+      button('下移', {
+        disabled: busy || index === rules.length - 1,
+        title: '下移一条（降低匹配优先级）',
+        onClick: () => saveRules(moveItem(customRulePayloadList(), index, index + 1), '已调整规则顺序'),
+      }),
+      button('编辑', {
+        disabled: busy,
+        onClick: () => openRuleDialog(item),
+      }),
+      button('删除', {
+        className: 'danger',
+        disabled: busy,
+        onClick: async () => {
+          if (!(await askConfirm('删除自定义规则', `确定删除规则「${ruleText(item)}」？删除后将立即生效。`))) return;
+          const next = customRulePayloadList().filter((_, i) => i !== index);
+          saveRules(next, '规则已删除');
+        },
+      }),
+    );
+
+    row.append(toggleWrap, idxEl, main, actions);
+    return row;
+  });
+  list.replaceChildren(...rows);
+}
+
+function runtimeRuleRow(item) {
+  const row = node('div', '', `rule-row${item.custom ? ' is-custom' : ''}`);
+  const idxCell = node('span', String((item.index ?? 0) + 1), 'rule-cell rule-cell-num');
+
+  const typeCell = node('span', '', 'rule-cell rule-cell-type');
+  typeCell.append(node('span', item.type || '—', 'rule-type-text'));
+  if (item.custom) typeCell.append(node('span', '自定义', 'rule-custom-tag'));
+  typeCell.title = item.type || '';
+
+  const payloadCell = node('span', '', 'rule-cell rule-cell-payload');
+  const mobileType = node('small', `${item.type || '—'}${item.custom ? ' · 自定义' : ''}`, 'rule-mobile-type');
+  const payloadText = node('span', item.payload || '—', 'rule-payload-text');
+  payloadText.title = item.payload || '';
+  payloadCell.append(mobileType, payloadText);
+
+  const countCell = node('span', formatRuleCount(item.size), 'rule-cell rule-cell-num');
+
+  const policyCell = node('span', '', 'rule-cell rule-cell-policy');
+  const policyText = node('span', policyLabel(item.proxy), `rule-policy-tag is-${policyKind(item.proxy)}`);
+  policyText.title = item.proxy || '';
+  policyCell.append(policyText);
+
+  const hitCell = node('span', formatHitCount(item.hitCount), 'rule-cell rule-cell-num');
+  if (item.hitAt) hitCell.title = `最近命中：${formatTime(item.hitAt)}`;
+
+  row.append(idxCell, typeCell, payloadCell, countCell, policyCell, hitCell);
+  return row;
+}
+
+function renderRuntimeRules() {
+  const running = state.status?.core?.running === true;
+  const cardEl = document.querySelector('.runtime-rules-card');
+  const emptyEl = $('rule-empty');
+  const summaryEl = $('rule-summary');
+  if (!running) {
+    cardEl?.classList.remove('no-rule-size');
+    summaryEl.textContent = '内核未运行';
+    emptyEl.textContent = 'Core 运行后显示运行规则';
+    emptyEl.hidden = false;
+    ruleVirtual.setItems([]);
+    return;
+  }
+  const data = state.runtimeRules || { rules: [], total: 0, customCount: 0, truncated: false };
+  const search = ($('rule-filter').value || '').trim().toLowerCase();
+  const all = data.rules || [];
+  const hasRuleSize = all.some(item => typeof item.size === 'number' && item.size > 0);
+  cardEl?.classList.toggle('no-rule-size', all.length > 0 && !hasRuleSize);
+  const items = search
+    ? all.filter(item => [item.type, item.payload, item.proxy, policyLabel(item.proxy)].join(' ').toLowerCase().includes(search))
+    : all;
+  const totalText = search ? `显示 ${items.length} / ${data.total}` : `共 ${data.total} 条`;
+  const customText = data.customCount > 0 ? ` · 自定义 ${data.customCount} 条` : '';
+  const truncText = data.truncated ? '（已截断）' : '';
+  summaryEl.textContent = `${totalText}${customText}${truncText}`;
+  emptyEl.textContent = search ? '没有匹配的运行规则' : '暂无运行规则';
+  emptyEl.hidden = items.length > 0;
+  ruleVirtual.setItems(items);
+}
+
+async function refreshRuntimeRules() {
+  if (state.status?.core?.running !== true) {
+    state.runtimeRules = null;
+    renderRuntimeRules();
+    return;
+  }
+  try {
+    state.runtimeRules = await get('rules/runtime');
+    renderRuntimeRules();
+  } catch (error) {
+    if (state.view === 'rules') notify(error.message, 'error');
+  }
+}
+
+async function refreshRules() {
+  renderRulesModeHint();
+  try {
+    state.rulesData = await get('rules');
+    renderRulesModeHint();
+    renderCustomRules();
+  } catch (error) {
+    if (state.view === 'rules') notify(error.message, 'error');
+  }
+  await refreshRuntimeRules();
+}
+
+async function saveRules(nextRules, successMessage) {
+  if (state.rulesSaving) return false;
+  state.rulesSaving = true;
+  renderCustomRules();
+  watchPreparation();
+  const result = await act(
+    () => post('rules/save', { revision: state.rulesData?.revision || '', rules: nextRules }),
+    successMessage,
+  );
+  state.rulesSaving = false;
+  if (result) {
+    state.rulesData = result;
+    renderRulesModeHint();
+    renderCustomRules();
+    await refreshRuntimeRules();
+    if (state.configLoaded) ensureConfig(true).catch(() => {});
+    return true;
+  }
+  renderCustomRules();
+  return false;
+}
+
+function populateRuleTypeOptions() {
+  const select = $('rule-type');
+  const types = state.rulesData?.types?.length ? state.rulesData.types : RULE_TYPES;
+  const groups = new Map();
+  for (const g of RULE_TYPE_GROUPS) groups.set(g, []);
+  for (const item of types) {
+    const g = item.group || '其他';
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(item);
+  }
+  const children = [];
+  for (const [groupName, items] of groups) {
+    if (!items.length) continue;
+    const optgroup = document.createElement('optgroup');
+    optgroup.label = groupName;
+    for (const item of items) {
+      const opt = document.createElement('option');
+      opt.value = item.type;
+      opt.textContent = `${item.type}（${item.label}）`;
+      optgroup.append(opt);
+    }
+    children.push(optgroup);
+  }
+  select.replaceChildren(...children);
+}
+
+function populateRulePolicyOptions(currentValue = '') {
+  const select = $('rule-policy');
+  const builtin = state.rulesData?.policies?.builtin || BUILTIN_POLICIES;
+  const groups = state.rulesData?.policies?.groups || [];
+  const known = new Set();
+
+  const builtinGroup = document.createElement('optgroup');
+  builtinGroup.label = '内置策略';
+  for (const item of builtin) {
+    known.add(item.value);
+    const opt = document.createElement('option');
+    opt.value = item.value;
+    opt.textContent = `${item.label} (${item.value})`;
+    builtinGroup.append(opt);
+  }
+
+  const children = [builtinGroup];
+  if (groups.length) {
+    const groupOpt = document.createElement('optgroup');
+    groupOpt.label = '当前配置策略组';
+    for (const g of groups) {
+      known.add(g.name);
+      const opt = document.createElement('option');
+      opt.value = g.name;
+      opt.textContent = g.hidden ? `${g.name}（隐藏）` : g.name;
+      groupOpt.append(opt);
+    }
+    children.push(groupOpt);
+  }
+
+  if (currentValue && !known.has(currentValue)) {
+    const missingGroup = document.createElement('optgroup');
+    missingGroup.label = '原策略（当前配置不存在）';
+    const opt = document.createElement('option');
+    opt.value = currentValue;
+    opt.textContent = `${currentValue}（当前配置不存在）`;
+    missingGroup.append(opt);
+    children.push(missingGroup);
+  }
+
+  select.replaceChildren(...children);
+  select.value = currentValue || 'DIRECT';
+}
+
+function syncRuleDialogInputs(initialPayload = null) {
+  const type = $('rule-type').value;
+  const meta = getRuleTypeMeta(type);
+  const input = $('rule-payload');
+  const select = $('rule-payload-select');
+  const noResolveRow = $('rule-no-resolve-row');
+
+  if (meta.inputMode === 'network') {
+    input.hidden = true;
+    select.hidden = false;
+    select.replaceChildren(
+      Object.assign(document.createElement('option'), { value: 'tcp', textContent: 'TCP (tcp)' }),
+      Object.assign(document.createElement('option'), { value: 'udp', textContent: 'UDP (udp)' }),
+    );
+    if (initialPayload !== null) select.value = initialPayload.toLowerCase() === 'udp' ? 'udp' : 'tcp';
+  } else if (meta.inputMode === 'rule-set') {
+    input.hidden = true;
+    select.hidden = false;
+    const providers = state.rulesData?.ruleProviders || [];
+    const options = [];
+    if (!providers.length) {
+      options.push(Object.assign(document.createElement('option'), { value: '', textContent: '当前配置未定义 rule-providers', disabled: true, selected: true }));
+    } else {
+      for (const name of providers) {
+        options.push(Object.assign(document.createElement('option'), { value: name, textContent: name }));
+      }
+    }
+    if (initialPayload && !providers.includes(initialPayload)) {
+      options.push(Object.assign(document.createElement('option'), { value: initialPayload, textContent: `${initialPayload}（当前配置不存在）` }));
+    }
+    select.replaceChildren(...options);
+    if (initialPayload !== null && initialPayload !== '') select.value = initialPayload;
+  } else {
+    input.hidden = false;
+    select.hidden = true;
+    input.placeholder = meta.placeholder || '';
+    if (initialPayload !== null) input.value = initialPayload;
+  }
+
+  noResolveRow.hidden = !meta.supportsNoResolve;
+  if (!meta.supportsNoResolve) $('rule-no-resolve').checked = false;
+  validateRuleDialogForm(false);
+}
+
+function currentRuleDialogPayload() {
+  const meta = getRuleTypeMeta($('rule-type').value);
+  return meta.inputMode === 'text' ? $('rule-payload').value : $('rule-payload-select').value;
+}
+
+function validateRuleDialogForm(showError = true) {
+  const type = $('rule-type').value;
+  const raw = currentRuleDialogPayload();
+  const policy = $('rule-policy').value;
+  const check = validateRulePayload(type, raw);
+  const errEl = $('rule-payload-error');
+  const valid = check.ok && Boolean(policy);
+  $('save-rule').disabled = !valid;
+  if (showError && raw.trim() !== '' && !check.ok) {
+    errEl.textContent = check.error;
+    errEl.hidden = false;
+  } else {
+    errEl.hidden = true;
+  }
+  return { valid, check };
+}
+
+function openRuleDialog(item = null) {
+  state.editingRuleId = item?.id || '';
+  $('rule-dialog-title').textContent = item ? '编辑规则' : '新建规则';
+  populateRuleTypeOptions();
+  $('rule-type').value = item?.type || 'DOMAIN-SUFFIX';
+  populateRulePolicyOptions(item?.policy || 'DIRECT');
+  $('rule-no-resolve').checked = item?.noResolve === true;
+  syncRuleDialogInputs(item ? item.payload : '');
+  $('rule-dialog').showModal();
+  const meta = getRuleTypeMeta($('rule-type').value);
+  if (meta.inputMode === 'text') $('rule-payload').focus();
+  else $('rule-payload-select').focus();
+}
+
+function wireRules() {
+  $('add-rule').addEventListener('click', () => openRuleDialog());
+  $('rule-filter').addEventListener('input', () => renderRuntimeRules());
+  $('rule-refresh').addEventListener('click', async () => {
+    await refreshRules();
+    notify('已刷新规则列表', 'success', 2000);
+  });
+  $('rule-type').addEventListener('change', () => syncRuleDialogInputs(''));
+  $('rule-payload').addEventListener('input', () => validateRuleDialogForm(true));
+  $('rule-payload-select').addEventListener('change', () => validateRuleDialogForm(true));
+  $('rule-policy').addEventListener('change', () => validateRuleDialogForm(false));
+  $('save-rule').addEventListener('click', async () => {
+    const { valid, check } = validateRuleDialogForm(true);
+    if (!valid) return;
+    const type = $('rule-type').value;
+    const meta = getRuleTypeMeta(type);
+    const policy = $('rule-policy').value;
+    const noResolve = meta.supportsNoResolve && $('rule-no-resolve').checked;
+    const list = customRulePayloadList();
+    if (state.editingRuleId) {
+      const idx = list.findIndex(r => r.id === state.editingRuleId);
+      if (idx >= 0) {
+        list[idx] = { ...list[idx], type, payload: check.value, policy, noResolve };
+      }
+    } else {
+      list.unshift({ id: '', type, payload: check.value, policy, noResolve, enabled: true });
+    }
+    const ok = await saveRules(list, state.editingRuleId ? '规则已更新' : '规则已添加并生效');
+    if (ok) $('rule-dialog').close();
   });
 }
 
@@ -2081,6 +2495,7 @@ async function main() {
   wireProxies();
   wireConnections();
   wireConfig();
+  wireRules();
   wireStats();
   $('prepare-toggle').addEventListener('click', togglePreparation);
   wireSubscriptions();
@@ -2088,8 +2503,10 @@ async function main() {
   wireSettings();
   logVirtual = createVirtualList($('log-list'), 34, logRow);
   connVirtual = createVirtualList($('connection-list'), 46, connectionRow);
+  ruleVirtual = createVirtualList($('runtime-rule-list'), 36, runtimeRuleRow);
   $('log-empty').hidden = true;
   $('conn-empty').hidden = false;
+  $('rule-empty').hidden = false;
   connectStreams();
   watchAppUpdates({ endpoint: `${BASE}/api/update` });
   await refreshStatus();

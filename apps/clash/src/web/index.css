@@ -333,6 +333,59 @@ button.node-card.is-selectable.is-active:hover { background: var(--accent-soft);
 .connection-detail dd { margin: 0; overflow-wrap: anywhere; }
 .table-card .empty, .log-card .empty { position: absolute; inset: 40px 0 0; display: flex; align-items: center; justify-content: center; padding: 22px; text-align: center; pointer-events: none; }
 
+#view-rules { height: calc(100vh - 36px); min-height: 460px; gap: 14px; }
+.custom-rules-card { flex: 0 0 auto; display: flex; flex-direction: column; gap: 10px; }
+.custom-rules-card .card-head { margin-bottom: 0; }
+.custom-rule-list { display: flex; flex-direction: column; gap: 8px; max-height: 210px; overflow-y: auto; }
+.custom-rule-row { display: grid; grid-template-columns: auto 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); font-size: 12px; }
+.custom-rule-row.is-disabled { opacity: .62; }
+.custom-rule-row.is-ineffective { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+.custom-rule-index { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; font-size: 11px; }
+.custom-rule-main { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.custom-rule-top { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 200px; }
+.custom-rule-payload { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.custom-rule-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.badge.is-tip { cursor: help; }
+.custom-rule-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.custom-rule-actions button { padding: 4px 8px; font-size: 11.5px; }
+
+.rule-type-tag { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 600; color: var(--text); flex: none; }
+.rule-flag { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 6px; background: var(--surface-3); color: var(--muted); font-size: 10.5px; flex: none; }
+.rule-policy-tag { display: inline-flex; align-items: center; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--accent-soft); color: var(--accent-strong); }
+.rule-policy-tag.is-direct { background: var(--good-soft); color: var(--good); }
+.rule-policy-tag.is-reject { background: var(--bad-soft); color: var(--bad); }
+.rule-policy-tag.is-pass { background: var(--surface-3); color: var(--muted); }
+.rule-field-error { margin: -6px 0 0 130px; color: var(--bad); font-size: 12px; }
+
+.runtime-rules-card { flex: 1 1 0; min-height: 220px; display: flex; flex-direction: column; }
+.runtime-rules-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 12px 14px; border-bottom: 1px solid var(--border); flex: none; }
+.runtime-rules-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.runtime-rules-title h2 { margin: 0; }
+.runtime-rules-title span { font-size: 12px; }
+.runtime-rules-controls { display: flex; align-items: center; gap: 8px; flex: 0 1 320px; min-width: 0; }
+.runtime-rules-controls input[type="search"] { flex: 1; min-width: 140px; }
+.rule-head, .rule-row { display: grid; grid-template-columns: 52px 146px minmax(0, 1fr) 68px 148px 68px; gap: 10px; align-items: center; padding: 0 12px; }
+.runtime-rules-card.no-rule-size .rule-head,
+.runtime-rules-card.no-rule-size .rule-row { grid-template-columns: 52px 146px minmax(0, 1fr) 148px 68px; }
+.runtime-rules-card.no-rule-size .rule-head span:nth-child(4),
+.runtime-rules-card.no-rule-size .rule-row .rule-cell:nth-child(4) { display: none; }
+.rule-head { height: 38px; background: var(--surface-2); border-bottom: 1px solid var(--border); color: var(--muted); font-size: 11px; font-weight: 600; flex: none; }
+.rule-head span:nth-child(1), .rule-head span:nth-child(4), .rule-head span:nth-child(6) { text-align: right; }
+.rule-list { flex: 1 1 0; min-height: 160px; overflow: hidden; }
+.runtime-rules-card .empty { inset: 96px 0 0; }
+.rule-row { height: 36px; border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent); font-size: 12px; }
+.rule-row:hover { background: var(--surface-2); }
+.rule-row.is-custom { background: color-mix(in srgb, var(--accent-soft) 42%, transparent); }
+.rule-row.is-custom:hover { background: color-mix(in srgb, var(--accent-soft) 65%, transparent); }
+.rule-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.rule-cell-num { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.rule-cell-type { display: flex; align-items: center; gap: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+.rule-type-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rule-custom-tag { flex: none; padding: 1px 5px; border-radius: 5px; background: var(--accent); color: #fff; font-family: inherit; font-size: 10px; font-weight: 600; }
+.rule-cell-payload { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.rule-mobile-type { display: none; }
+.rule-cell-policy { display: flex; align-items: center; }
+
 .logs-toolbar { gap: 8px; }
 .logs-toolbar input[type="search"] { flex: 0 1 180px; min-width: 130px; max-width: 190px; }
 .logs-toolbar-right { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap; }
@@ -482,6 +535,22 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
   .conn-head span:nth-child(2), .conn-head span:nth-child(5), .conn-head span:nth-child(6), .conn-head span:nth-child(7), .conn-head span:nth-child(8),
   .conn-row .conn-cell:nth-child(2), .conn-row .conn-cell:nth-child(5), .conn-row .conn-cell:nth-child(6), .conn-row .conn-cell:nth-child(7), .conn-row .conn-cell:nth-child(8) { display: none; }
   .conn-list { height: calc(100dvh - 370px); min-height: 220px; }
+  #view-rules { height: auto; min-height: 0; }
+  .custom-rule-list { max-height: 280px; }
+  .custom-rule-row { grid-template-columns: auto 20px minmax(0, 1fr); align-items: start; }
+  .custom-rule-actions { grid-column: 1 / -1; justify-content: flex-end; flex-wrap: wrap; }
+  .custom-rule-actions button { min-height: 36px; padding: 6px 10px; font-size: 12px; }
+  .runtime-rules-card { min-height: 360px; }
+  .rule-list { height: calc(100dvh - 420px); min-height: 240px; flex: none; }
+  .rule-head, .rule-row,
+  .runtime-rules-card.no-rule-size .rule-head,
+  .runtime-rules-card.no-rule-size .rule-row { grid-template-columns: 38px minmax(0, 1fr) 110px; gap: 8px; }
+  .rule-head span:nth-child(2), .rule-head span:nth-child(4), .rule-head span:nth-child(6),
+  .rule-row .rule-cell:nth-child(2), .rule-row .rule-cell:nth-child(4), .rule-row .rule-cell:nth-child(6) { display: none; }
+  .rule-cell-payload { display: flex; flex-direction: column; gap: 1px; white-space: normal; }
+  .rule-mobile-type { display: block; color: var(--muted); font-size: 10px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rule-payload-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rule-field-error { margin-left: 0; }
   .log-list { height: calc(100dvh - 330px); min-height: 240px; }
   .log-head, .log-row { grid-template-columns: 58px 52px minmax(0, 1fr); gap: 8px; padding: 0 10px; }
   .log-head .log-source-col, .log-row .log-source { display: none; }
@@ -520,6 +589,8 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 999px; }
   .logs-toolbar-right .log-size { margin-right: auto; }
   .logs-toolbar-right button { padding: 6px 10px; font-size: 12px; min-height: 36px; }
   .dropdown-menu button { min-height: 40px; }
+  .runtime-rules-controls { flex: 1 1 100%; }
+  .runtime-rules-controls button { min-height: 36px; }
 }
 
 @media (max-width: 360px) {

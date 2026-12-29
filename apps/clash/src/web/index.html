@@ -59,6 +59,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h10l4 4v12H5z"/><path d="M9 9h6M9 13h6M9 17h4"/></svg>
           <span>配置</span>
         </button>
+        <button class="nav-item" type="button" data-view="rules">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h12"/><circle cx="18" cy="12" r="2"/><circle cx="19" cy="18" r="1.6"/></svg>
+          <span>规则</span>
+        </button>
         <button class="nav-item" type="button" data-view="connections">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M19 5v14M5 12h14"/><circle cx="5" cy="5" r="1.6"/><circle cx="19" cy="19" r="1.6"/></svg>
           <span>连接</span>
@@ -221,6 +225,34 @@
         </article>
       </section>
 
+      <section id="view-rules" class="view" hidden>
+        <p id="rules-mode-hint" class="mode-hint" hidden></p>
+
+        <article class="card custom-rules-card">
+          <div class="card-head">
+            <div><h2>自定义规则</h2><p class="muted">优先于配置文件规则匹配，修改后立即生效；切换配置时自动跳过不存在的策略组</p></div>
+            <div class="actions"><button id="add-rule" type="button" class="primary">新建规则</button></div>
+          </div>
+          <div id="custom-rule-list" class="custom-rule-list"><p class="empty">正在读取自定义规则…</p></div>
+        </article>
+
+        <article class="card table-card runtime-rules-card">
+          <div class="runtime-rules-bar">
+            <div class="runtime-rules-title">
+              <h2>运行规则</h2>
+              <span id="rule-summary" class="muted">—</span>
+            </div>
+            <div class="runtime-rules-controls">
+              <input id="rule-filter" type="search" placeholder="筛选类型、内容或策略" aria-label="筛选运行规则">
+              <button id="rule-refresh" type="button">刷新</button>
+            </div>
+          </div>
+          <div class="rule-head" aria-hidden="true"><span>序号</span><span>类型</span><span>内容</span><span>数量</span><span>策略</span><span>命中</span></div>
+          <div id="runtime-rule-list" class="rule-list"></div>
+          <p id="rule-empty" class="empty">Core 运行后显示运行规则</p>
+        </article>
+      </section>
+
       <section id="view-connections" class="view" hidden>
         <div class="toolbar connections-toolbar">
           <input id="conn-filter" type="search" placeholder="筛选主机、目标、规则或链路" aria-label="筛选连接">
@@ -347,6 +379,23 @@
       <p class="muted dialog-note">0 表示不自动更新；当前使用中的订阅更新后会自动校验并应用，失败则保留原配置。支持 HTTP/HTTPS（建议 HTTPS），默认拒绝内网/回环地址，自建服务可按需勾选上方选项。</p>
     </div>
     <div class="dialog-foot"><button type="button" data-close="subscription-dialog">取消</button><button id="save-subscription" type="button" class="primary">保存</button></div>
+  </dialog>
+
+  <dialog id="rule-dialog" class="dialog dialog-narrow" aria-labelledby="rule-dialog-title">
+    <div class="dialog-head"><h2 id="rule-dialog-title">新建规则</h2><button type="button" class="icon-button" data-close="rule-dialog" aria-label="关闭">×</button></div>
+    <div class="dialog-body">
+      <div class="field-row"><label for="rule-type">规则类型</label><select id="rule-type"></select></div>
+      <div class="field-row">
+        <label for="rule-payload">规则内容</label>
+        <input id="rule-payload" type="text" maxlength="256" spellcheck="false" autocomplete="off" placeholder="google.com">
+        <select id="rule-payload-select" aria-label="规则内容" hidden></select>
+      </div>
+      <p id="rule-payload-error" class="rule-field-error" hidden></p>
+      <div class="field-row"><label for="rule-policy">代理策略</label><select id="rule-policy"></select></div>
+      <label id="rule-no-resolve-row" class="check-row" hidden><input id="rule-no-resolve" type="checkbox"><span>不解析域名（no-resolve）</span></label>
+      <p id="rule-dialog-hint" class="muted dialog-note">规则将插入到配置文件规则最前面，按顺序优先匹配。代理策略可选内置策略或当前配置中的全部策略组（含隐藏）。</p>
+    </div>
+    <div class="dialog-foot"><button type="button" data-close="rule-dialog">取消</button><button id="save-rule" type="button" class="primary" disabled>完成</button></div>
   </dialog>
 
   <dialog id="config-editor-dialog" class="dialog dialog-editor" aria-labelledby="config-editor-title">
