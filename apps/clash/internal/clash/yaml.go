@@ -96,13 +96,14 @@ type TunOverlayOptions struct {
 
 // RuntimeComposeOptions configures ComposeRuntimeConfig.
 type RuntimeComposeOptions struct {
-	SocketPath string
-	Secret     string
-	LogLevel   string
-	Network    *NetworkSettings
-	Health     *HealthSettings
-	Mode       string
-	Tun        *TunOverlayOptions
+	SocketPath  string
+	Secret      string
+	LogLevel    string
+	Network     *NetworkSettings
+	Health      *HealthSettings
+	Mode        string
+	Tun         *TunOverlayOptions
+	CustomRules []CustomRule
 }
 
 type yamlTopEntry struct {
@@ -1020,6 +1021,16 @@ func ComposeRuntimeConfig(source string, opts RuntimeComposeOptions) (string, er
 			}
 		} else if HasTopLevel(composed, "tun") {
 			composed, err = SetTunEnabled(composed, false, "", nil)
+			if err != nil {
+				return "", err
+			}
+		}
+	}
+	if len(opts.CustomRules) > 0 {
+		ruleLines, _ := EffectiveCustomRules(composed, opts.CustomRules)
+		if len(ruleLines) > 0 {
+			var err error
+			composed, err = InjectRules(composed, ruleLines)
 			if err != nil {
 				return "", err
 			}

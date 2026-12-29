@@ -212,12 +212,14 @@ type Manager struct {
 	InstalledDir      string
 	EmbeddedDir       string
 	StateFile         string
+	CustomRulesFile   string
 	ActiveFile        string
 	AvailableFile     string
 	StatsFile         string
 	LogFile           string
 
 	State           ManagerState
+	CustomRules     CustomRuleStore
 	Version         string
 	UserAgentPrefix string
 	ActiveID        string
@@ -466,11 +468,13 @@ func NewManager(root string, opts ManagerOptions) *Manager {
 		InstalledDir:          filepath.Join(root, "cores", "installed"),
 		EmbeddedDir:           filepath.Join(root, "cores", "embedded"),
 		StateFile:             filepath.Join(root, "state.json"),
+		CustomRulesFile:       filepath.Join(root, "custom-rules.json"),
 		ActiveFile:            filepath.Join(root, "cores", "active.json"),
 		AvailableFile:         filepath.Join(root, "available.json"),
 		StatsFile:             filepath.Join(root, "stats.json"),
 		LogFile:               filepath.Join(root, "logs", "manager.log"),
 		State:                 defaultManagerState(),
+		CustomRules:           DefaultCustomRuleStore(),
 		CoreState:             "stopped",
 		Available:             AvailableCatalog{Channel: "metacubex-stable", Entries: []CoreCatalogEntry{}},
 		Job:                   JobState{State: "idle", Message: "尚无操作"},
@@ -582,6 +586,7 @@ func (m *Manager) Init() error {
 	if err := m.Config.Init(); err != nil {
 		return err
 	}
+	m.loadCustomRules()
 
 	var seedInfo *ConfigInfo
 	if m.Config.MigratedInfo != nil {
@@ -988,14 +993,16 @@ func (m *Manager) runtimeOptions(forPreview bool) RuntimeComposeOptions {
 	} else {
 		tunOpts = &TunOverlayOptions{Enabled: false}
 	}
+	rulesSnap := m.customRulesSnapshot()
 	return RuntimeComposeOptions{
-		SocketPath: m.SocketPath,
-		Secret:     secret,
-		LogLevel:   m.State.LogLevel,
-		Network:    &netSettings,
-		Health:     &healthSettings,
-		Mode:       mode,
-		Tun:        tunOpts,
+		SocketPath:  m.SocketPath,
+		Secret:      secret,
+		LogLevel:    m.State.LogLevel,
+		Network:     &netSettings,
+		Health:      &healthSettings,
+		Mode:        mode,
+		Tun:         tunOpts,
+		CustomRules: rulesSnap.Rules,
 	}
 }
 

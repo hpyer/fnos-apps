@@ -133,6 +133,25 @@ func (c *ControllerClient) PatchConfigs(ctx context.Context, body map[string]any
 	return c.Request(ctx, http.MethodPatch, "/configs", body, 0, nil)
 }
 
+func (c *ControllerClient) ReloadConfig(ctx context.Context, path string) error {
+	return c.Request(ctx, http.MethodPut, "/configs?force=true", map[string]any{
+		"path":    path,
+		"payload": "",
+	}, 20*time.Second, nil)
+}
+
+func (c *ControllerClient) Rules(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.Request(ctx, http.MethodGet, "/rules", nil, 10*time.Second, &out)
+	return out, err
+}
+
+func (c *ControllerClient) RuleProviders(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.Request(ctx, http.MethodGet, "/providers/rules", nil, 3*time.Second, &out)
+	return out, err
+}
+
 func (c *ControllerClient) Proxies(ctx context.Context) (map[string]any, error) {
 	var out map[string]any
 	err := c.Request(ctx, http.MethodGet, "/proxies", nil, 0, &out)

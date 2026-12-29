@@ -178,6 +178,14 @@ func NewHandler(manager *Manager, opts ServeOptions, devAddr string) (http.Handl
 				res, err := manager.Connections(r.Context())
 				writeClashResult(w, manager, http.StatusOK, res, err)
 				return
+			case Prefix + "/api/rules":
+				res, err := manager.RulesView()
+				writeClashResult(w, manager, http.StatusOK, res, err)
+				return
+			case Prefix + "/api/rules/runtime":
+				res, err := manager.RuntimeRules(r.Context())
+				writeClashResult(w, manager, http.StatusOK, res, err)
+				return
 			case Prefix + "/api/stats":
 				gateway.WriteJSON(w, http.StatusOK, manager.TrafficStat.Summary())
 				return
@@ -394,6 +402,14 @@ func NewHandler(manager *Manager, opts ServeOptions, devAddr string) (http.Handl
 			writeClashResult(w, manager, http.StatusOK, res, err)
 		case "logs/clear":
 			res, err := manager.ClearLogs(common.Scope)
+			writeClashResult(w, manager, http.StatusOK, res, err)
+		case "rules/save":
+			var rulesInput struct {
+				Revision string       `json:"revision"`
+				Rules    []CustomRule `json:"rules"`
+			}
+			_ = json.Unmarshal(reencoded, &rulesInput)
+			res, err := manager.SaveCustomRules(r.Context(), rulesInput.Revision, rulesInput.Rules)
 			writeClashResult(w, manager, http.StatusOK, res, err)
 		default:
 			gateway.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "未找到接口"})
