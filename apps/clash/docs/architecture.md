@@ -5,19 +5,19 @@
 ```text
 fnOS 桌面 / 统一网关
         │  app.sock (0660) + X-Trim-* 管理员头
-Node.js 管理服务（clash_for_fnos）
-├── server.mjs           静态页面、REST API、SSE
-├── manager.mjs          Core 生命周期、版本槽位、配置应用、订阅调度
-├── config-service.mjs   配置备份/校验/原子写入、订阅下载与掩码
-├── config-template.mjs  默认配置模板与纯节点列表订阅的补齐
-├── progress.mjs         首次准备/配置应用的分步进度与字节进度
-├── controller-client.mjs mihomo Controller 客户端（Unix Socket）
-├── core-process.mjs     受控子进程与日志转发
-├── repository.mjs       渠道/发布资产解析与 SHA256 元数据
-├── download.mjs         带重试的校验下载
-├── archive.mjs          gzip 解压与 ELF 架构检查
-├── log-hub.mjs          日志环形缓冲与 SSE 扇出
-└── traffic-stats.mjs    流量采样聚合：累计、日桶、榜单与热力图
+Go 静态管理服务（clash_for_fnos，app/bin/<arch>/clash-manager）
+├── server.go            静态页面、REST API、SSE（复用 packages/go/gateway、privilege、versioncheck）
+├── manager*.go          Core 生命周期、版本槽位、配置应用、系统代理/TUN、订阅调度
+├── config_service.go    配置备份/校验/原子写入、订阅下载与掩码
+├── config_template.go   默认配置模板与纯节点列表订阅的补齐
+├── progress.go          首次准备/配置应用的分步进度与字节进度
+├── controller_client.go mihomo Controller 客户端（Unix Socket）
+├── core_process.go      受控子进程与日志转发
+├── repository.go        渠道/发布资产解析与 SHA256 元数据
+├── download.go          带重试的校验下载
+├── archive.go           gzip 解压与 ELF 架构检查
+├── log_hub.go           日志环形缓冲与 SSE 扇出
+└── traffic_stats.go     流量采样聚合：累计、日桶、榜单与热力图
         │
 mihomo 子进程（当前激活槽位）
 ├── mixed/http/socks 代理端口
@@ -27,8 +27,8 @@ mihomo 子进程（当前激活槽位）
 
 ## 进程与生命周期
 
-- `native/cmd/main` 只管理 Node 管理进程，通过 PID 和 `/proc/<pid>/cmdline` 匹配确认身份；`stop` 先发送 SIGTERM，超时后 SIGKILL。卸载/升级前先停止管理服务，管理服务退出时停止 Core。
-- `main.mjs` 只接受应用用户运行（非 dev 模式下拒绝 root），从 `TRIM_PKGVAR` 读取私有数据目录，通过 `TRIM_APPDEST/app.sock` 暴露页面。
+- `native/cmd/main` 按架构直接启停静态编译的 Go 管理二进制 `TRIM_APPDEST/bin/<arch>/clash-manager`（不依赖飞牛 `nodejs_v24`），通过 PID 和 `/proc/<pid>/cmdline` 匹配确认身份；`stop` 先发送 SIGTERM，超时后 SIGKILL。卸载/升级前先停止管理服务，管理服务退出时停止 Core。
+- `clash-manager` 只接受应用用户运行（非 dev 模式下拒绝 root），从 `TRIM_PKGVAR` 读取私有数据目录，通过 `TRIM_APPDEST/app.sock` 暴露页面。
 - `CoreProcess` 使用 `spawn(binary, args, { shell: false })` 启动 mihomo，参数固定为 `-d <runtime> -f <runtime/config.yaml>`。标准输出/错误按行进入日志中心；意外退出时按 `autoRestart` 设置退避重启，最多 5 次，成功启动后计数清零。
 - 启动前依次：读取当前 Core 槽位 → 校验文件哈希和 ELF 架构 → 执行 `-v` 版本探测 → 检查代理端口占用 → 写入注入 Controller 的运行时配置 → 补齐 GeoIP/GeoSite/Smart 模型 → `mihomo -t` 校验 → 启动并轮询 Controller `/version`（最长 15 秒）。任一步失败都会保留原状态并返回明确错误。
 - 首次启动、校验或应用配置时，`progress.mjs` 记录「校验内核 / 准备外部数据 / 校验配置 / 启动内核」等阶段，下载外部数据时按 `content-length` 上报已接收字节；`GET /api/preparation` 与 `status.preparation` 暴露快照，页面在长操作期间按约 1 秒轮询，并在右下角浮动显示进度卡片（移动端位于底部导航上方），避免只看到「启动中」，同时不挤占配置页布局。同一时刻只有一条准备会话，嵌套调用（应用配置里的校验、启动）复用外层步骤，步骤只前进不回退。
@@ -48,7 +48,7 @@ mihomo 子进程（当前激活槽位）
 ## Core 版本槽位
 
 - 应用包内置 `cores/x86_64/mihomo.gz` 与 `cores/arm64/mihomo.gz`，以及 `cores/geo/`。构建脚本按 `core-versions.lock` 下载并校验后写入构建目录的 `app/cores/`；打包时 `fnos.archPrune` 让每个 FPK 只携带目标架构的 Core，构建目录仍保留两份架构，任意构建机都能出包。
-- fnOS 把 FPK 的 payload 解到 `target/` 根目录，所以运行期和生命周期脚本看到的都是 `TRIM_APPDEST/cores/...`、`TRIM_APPDEST/bin/...`、`TRIM_APPDEST/main.mjs`；`app/` 前缀只存在于构建目录，不能写进 `cmd/` 脚本。
+- fnOS 把 FPK 的 payload 解到 `target/` 根目录，所以运行期和生命周期脚本看到的都是 `TRIM_APPDEST/cores/...`、`TRIM_APPDEST/bin/...`、`TRIM_APPDEST/bin/<arch>/clash-manager`；`app/` 前缀只存在于构建目录，不能写进 `cmd/` 脚本。
 - 首次启动时按设备架构校验 gzip SHA256、大小、解压后 ELF 架构，释放到 `var/cores/embedded/<version>-<arch>/`，并记录二进制哈希；旧内置版本目录自动清理。
 - 用户安装的版本位于 `var/cores/installed/<渠道-版本-架构>/`，`metadata.json` 记录来源、渠道、版本、架构、压缩包与二进制 SHA256、大小、发布时间和许可证。`cores/active.json` 是唯一生效指针，同时记录上一版本供回滚。
 - 版本安装是异步任务：下载到 `runtime/staging`。API 条目校验上游 SHA256/大小；GitHub 限流时从 releases Atom/`expanded_assets` 页面取资产，下载后计算 SHA256 并记录为 `verified=false`，再校验 gzip/ELF 并运行 `-v` 识别版本，通过后原子移动到正式目录。同一时刻只允许一个 Core 操作。
