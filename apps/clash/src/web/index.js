@@ -159,7 +159,7 @@ function showView(view) {
   if (view === 'proxies') refreshProxies();
   if (view === 'connections') refreshConnections();
   if (view === 'config') ensureConfig();
-  if (view === 'logs') { renderLogStats(); scheduleLogRender(); }
+  if (view === 'logs') { renderLogStats(); if (!state.logs.length) refreshLogs(); scheduleLogRender(); }
   if (view === 'settings') { renderSettingsForm(true); renderCoreVersions(); renderJob(); refreshData().catch(() => {}); }
   if (view === 'overview') refreshStats();
 }
@@ -2031,6 +2031,27 @@ function wireSideControls() {
   });
 }
 
+function mergeLogEntry(entry) {
+  if (!entry || typeof entry !== 'object') return;
+  if (entry.seq && state.logs.some(item => item.seq === entry.seq)) return;
+  state.logs.push(entry);
+  if (state.logs.length > 1500) state.logs.splice(0, state.logs.length - 1500);
+}
+
+async function refreshLogs() {
+  try {
+    const data = await get('logs?limit=300');
+    if (data?.stats) {
+      state.logStats = data.stats;
+      renderLogStats();
+    }
+    if (Array.isArray(data?.logs) && data.logs.length) {
+      for (const entry of data.logs) mergeLogEntry(entry);
+      scheduleLogRender();
+    }
+  } catch { /* stream will retry */ }
+}
+
 function connectStreams() {
   const logSource = new EventSource(`${BASE}/api/logs/stream`);
   let lastLogSeq = 0;
@@ -2039,8 +2060,7 @@ function connectStreams() {
       const entry = JSON.parse(event.data);
       if (entry.seq && entry.seq <= lastLogSeq) return;
       if (entry.seq) lastLogSeq = entry.seq;
-      state.logs.push(entry);
-      if (state.logs.length > 1500) state.logs.splice(0, state.logs.length - 1500);
+      mergeLogEntry(entry);
       scheduleLogRender();
     } catch { /* ignore malformed event */ }
   };
