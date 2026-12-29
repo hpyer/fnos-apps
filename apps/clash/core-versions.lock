@@ -1,31 +1,31 @@
 {
   "schema": 1,
   "channel": "metacubex-stable",
-  "version": "v1.19.34",
-  "tag": "v1.19.34",
+  "version": "v1.19.35",
+  "tag": "v1.19.35",
   "source": "https://github.com/MetaCubeX/mihomo",
   "license": "GPL-3.0",
-  "licenseUrl": "https://raw.githubusercontent.com/MetaCubeX/mihomo/v1.19.34/LICENSE",
-  "checkedAt": "2026-11-18",
+  "licenseUrl": "https://raw.githubusercontent.com/MetaCubeX/mihomo/v1.19.35/LICENSE",
+  "checkedAt": "2026-12-29",
   "assets": {
     "x86_64": {
-      "name": "mihomo-linux-amd64-compatible-v1.19.34.gz",
-      "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-linux-amd64-compatible-v1.19.34.gz",
-      "sha256": "2763f5b414527f7baf6dc57e3f82f3ab561eedf34bfd7c2f2cde1f7e592efe06",
-      "size": 22766457,
+      "name": "mihomo-linux-amd64-compatible-v1.19.35.gz",
+      "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-linux-amd64-compatible-v1.19.35.gz",
+      "sha256": "798912cbd19709af3851cfa774870c60750f6475d78dbf3379b56c68cd81ed6f",
+      "size": 22782316,
       "elfMachine": 62
     },
     "arm64": {
-      "name": "mihomo-linux-arm64-v1.19.34.gz",
-      "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.34/mihomo-linux-arm64-v1.19.34.gz",
-      "sha256": "daaf78a6240a282cdfd75bcbf98fe321f6bd52765cc29e79f344191198f0b50f",
-      "size": 20684679,
+      "name": "mihomo-linux-arm64-v1.19.35.gz",
+      "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-linux-arm64-v1.19.35.gz",
+      "sha256": "c905e5b269be631c0b0335ea23e26693d168f01ffc6bedcd818f6e7fa86fcf94",
+      "size": 20698645,
       "elfMachine": 183
     }
   },
   "licenseFile": {
     "name": "LICENSE",
-    "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/v1.19.34/LICENSE",
+    "url": "https://raw.githubusercontent.com/MetaCubeX/mihomo/v1.19.35/LICENSE",
     "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "size": 35149
   }
