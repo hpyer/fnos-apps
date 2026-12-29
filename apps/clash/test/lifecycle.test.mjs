@@ -18,7 +18,8 @@ async function installedTarget(t, { arches = ['x86_64'] } = {}) {
     await mkdir(path.join(root, 'cores', arch), { recursive: true });
     await writeFile(path.join(root, 'cores', arch, 'mihomo.gz'), 'core');
   }
-  await writeFile(path.join(root, 'main.mjs'), '// manager entry\n');
+  await mkdir(path.join(root, 'bin', 'x64'), { recursive: true });
+  await writeFile(path.join(root, 'bin', 'x64', 'clash-manager'), 'manager binary\n');
   return root;
 }
 

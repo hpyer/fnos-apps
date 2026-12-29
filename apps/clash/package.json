@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node dev.mjs",
     "build": "node build.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/format.test.mjs test/lifecycle.test.mjs && go test ../../packages/go/... ./..."
   },
   "dependencies": {
     "@fnos/privilege": "workspace:*",
@@ -17,11 +17,16 @@
     "versionFile": "app/version",
     "archPrune": {
       "x86": [
-        "app/cores/arm64"
+        "app/cores/arm64",
+        "app/bin/arm64"
       ],
       "arm": [
-        "app/cores/x86_64"
+        "app/cores/x86_64",
+        "app/bin/x64"
       ]
-    }
+    },
+    "nativeModules": [
+      "app/bin/{arch}/clash-manager"
+    ]
   }
 }
