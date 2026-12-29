@@ -212,7 +212,7 @@ function renderSidebar(status) {
   }
   $('mode-trigger-label').textContent = modeLabel(mode);
   $('side-version').textContent = `v${status.version}`;
-  $('side-platform').textContent = status.platform.arch === 'x64' ? 'x86_64' : status.platform.arch === 'arm64' ? 'ARM64' : status.platform.arch;
+  $('side-platform').textContent = (status.platform.arch === 'x64' || status.platform.arch === 'amd64') ? 'x86_64' : status.platform.arch === 'arm64' ? 'ARM64' : status.platform.arch;
   const environment = status.environment || {};
   const proxyDesired = environment.systemProxyDesired === true || environment.systemProxy === true;
   const tunDesired = environment.tunDesired === true || environment.tunConfigured === true;
